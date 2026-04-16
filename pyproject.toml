@@ -1,0 +1,364 @@
+[build-system]
+build-backend = "hatchling.build"
+requires = [
+  "hatch-vcs",
+  "hatchling",
+]
+
+[project]
+name = "tiny-osm"
+description = "Fetch OpenStreetMap road, waterway, and water-body data for a bounding box."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [ { name = "Taher Chegini", email = "cheginit@gmail.com" } ]
+requires-python = ">=3.11"
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Scientific/Engineering",
+  "Typing :: Typed",
+]
+dynamic = [
+  "version",
+]
+dependencies = [
+  "httpx",
+]
+optional-dependencies.dev = [
+  "geopandas>=1",
+  "git-cliff",
+  "ipykernel",
+  "ipywidgets",
+  "jupytext",
+  "matplotlib",
+  "nbconvert",
+  "orjson",
+  "pyproj",
+  "pytest",
+]
+optional-dependencies.docs = [
+  "jupytext",
+  "mike>=2",
+  "mkdocs>=1.6",
+  "mkdocs-jupyter",
+  "mkdocs-materialx",
+  "mkdocstrings[python]>=0.27",
+  "ruff",
+]
+optional-dependencies.lint = [
+  "codespell",
+  "pre-commit",
+]
+optional-dependencies.test = [
+  "coverage[toml]",
+  "pytest-cov",
+  "pytest-sugar",
+]
+optional-dependencies.typecheck = [
+  "pyright",
+]
+urls.Changelog = "https://github.com/cheginit/tiny-osm/blob/main/CHANGELOG.md"
+urls.CI = "https://github.com/cheginit/tiny-osm/actions"
+urls.Documentation = "https://cheginit.github.io/tiny-osm"
+urls.Homepage = "https://cheginit.github.io/tiny-osm"
+urls.Issues = "https://github.com/cheginit/tiny-osm/issues"
+
+[tool.hatch]
+build.targets.wheel.packages = [
+  "src/tiny_osm",
+]
+version.source = "vcs"
+
+[tool.pixi.environments]
+dev = { features = [ "dev", "py314" ] }
+test311 = { features = [ "test", "py311" ] }
+test314 = { features = [ "test", "py314" ] }
+typecheck = { features = [ "typecheck", "py314" ] }
+lint = { features = [ "lint", "py314" ], no-default-feature = true }
+docs = { features = [ "docs", "py314" ] }
+
+[tool.pixi.feature.dev.tasks]
+# Preview unreleased changes without writing to CHANGELOG.md
+changelog = "git cliff -c pyproject.toml --unreleased"
+# Update CHANGELOG.md with all unreleased commits
+changelog-update = "git cliff -c pyproject.toml -o CHANGELOG.md"
+# Sync all percent-format .py scripts → paired .ipynb files
+nb-sync = "jupytext --sync docs/examples/*.py"
+# Execute all notebooks in-place (requires .ipynb to exist; run nb-sync first)
+nb-execute = "jupyter nbconvert --to notebook --execute --inplace docs/examples/*.ipynb"
+# Full workflow: sync .py → .ipynb, then execute - use before building docs or committing
+nb-run = { depends-on = [ "nb-sync", "nb-execute" ] }
+# Pair an existing .ipynb with a .py counterpart (one-time setup for imported notebooks)
+nb-pair = "jupytext --set-formats 'ipynb,py:percent' docs/examples/*.ipynb"
+# Strip all cell outputs from .ipynb files (keeps repo diff clean)
+nb-clear = "jupyter nbconvert --ClearOutputPreprocessor.enabled=True --to notebook --inplace docs/examples/*.ipynb"
+
+[tool.pixi.feature.docs.tasks]
+docs-build = "mkdocs build --strict"
+docs-serve = { cmd = "mkdocs serve", depends-on = [ "docs-build" ] }
+docs-deploy = "mike deploy --push --title latest latest"
+docs-release = "mike deploy --push --update-aliases $(git describe --tags --abbrev=0) stable"
+
+[tool.pixi.feature.lint.tasks]
+lint = "pre-commit run --all-files"
+pcupdate = "pre-commit autoupdate"
+spell = "codespell -w"
+
+[tool.pixi.feature.py311.dependencies]
+python = "~=3.11.0"
+proj = "*"
+
+[tool.pixi.feature.py314.dependencies]
+python = "~=3.14.0"
+proj = "*"
+
+[tool.pixi.feature.test.tasks]
+test = "pytest -m 'not network'"
+# tests that make requests to external services
+# should be marked with `@pytest.mark.network`
+# and run separately to avoid flaky CI.
+# In the test workflow, the network tests are run
+# only on ubuntu-latest and Python 3.14 and after
+# all other tests have passed, to minimize unnecessary runs.
+test-network = "pytest -m network"
+test-all = "pytest"
+report = { cmd = [ "coverage", "report" ], depends-on = [ "test-all" ] }
+html = { cmd = [ "coverage", "html" ], depends-on = [ "report" ] }
+
+[tool.pixi.feature.typecheck.tasks]
+typecheck = "pyright"
+
+[tool.pixi.pypi-dependencies]
+tiny_osm = { path = ".", editable = true }
+
+[tool.pixi.tasks]
+# Usage: pixi r release v0.1.0
+release = { cmd = "git tag -a {{ version }} -m {{ version }} && git push && git push --tags", args = [
+  { arg = "version" }
+] }
+
+[tool.pixi.workspace]
+channels = [ "conda-forge" ]
+platforms = [ "linux-64", "osx-64", "osx-arm64", "win-64" ]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+exclude = [ ".pixi", "__pycache__" ]
+lint.select = [ "ALL" ]
+# Adopted from https://github.com/python-attrs/attrs/blob/main/pyproject.toml
+lint.ignore = [
+  "ANN",     # pyright is better at this
+  "ARG",     # unused arguments are normal when implementing interfaces
+  "COM",     # ruff format takes care of our commas
+  "D",       # we prefer our own docstring style
+  "E501",    # leave line-length enforcement to ruff format
+  "FBT",     # we don't hate bool args around here
+  "FIX",     # yes, we want XXX as a marker
+  "ISC001",  # conflicts with ruff format
+  "N",       # we need more naming freedom
+  "PLC0415", # sometimes, imports have to live elsewhere
+  "PLR0913", # yes, many arguments, but most have defaults
+  "PLR2004", # numbers are sometimes fine
+  "TC001",   # first-party typing-only imports are cheap, keep simple for docs
+  "TC003",   # stdlib typing-only imports are cheap, keep simple for docs
+  "TRY301",  # raising within try/except is fine for us
+]
+lint.per-file-ignores."docs/*.py" = [
+  "A001",   # shadowing builtins like `license` is fine for file paths
+  "INP001", # no need for init files in docs
+]
+lint.per-file-ignores."docs/examples/*.{py,ipynb}" = [
+  # notebook-generated files
+  "B018",
+  "D100",
+  # we have commented-out code in notebook headers
+  "ERA001",
+]
+lint.per-file-ignores."tests/*.py" = [
+  "B015",    # pointless comparison in tests aren't pointless
+  "B017",    # pytest.raises(Exception) is fine
+  "B018",    # pointless expressions in tests aren't pointless
+  "BLE001",  # Blind excepts are fine in tests
+  "DTZ",     # datetime best practices don't matter in tests
+  "EM",      # no need for exception msg hygiene in tests
+  "INP001",  # no need for init files in tests
+  "PLR0124", # pointless comparison in tests aren't pointless
+  "PT011",   # broad is fine
+  "PT012",   # sometimes we need more than a single stmt
+  "RUF012",  # we don't do ClassVar annotations in tests
+  "S",       # security concerns don't matter in tests
+  "SIM201",  # sometimes we need to check `not ==`
+  "SIM202",  # sometimes we need to check `not ==`
+  "SIM300",  # Yoda rocks in asserts
+  "SLF001",  # private member access is fine in tests
+  "TRY",     # exception best practices don't matter in tests
+]
+lint.extend-safe-fixes = [
+  # module level imports
+  "E402",
+  # break down assert
+  "PT018",
+  # absolute imports
+  "TID252",
+]
+lint.isort.known-first-party = [ "tiny_osm" ]
+lint.isort.required-imports = [ "from __future__ import annotations" ]
+
+[tool.codespell]
+skip = "__pycache__,_build,.mypy_cache,.git,./htmlcov,.pixi,pixi.lock,**.ipynb"
+
+[tool.pyproject-fmt]
+expand_tables = [ "tool.git-cliff", "tool.pixi" ]
+
+[tool.pyright]
+pythonVersion = "3.11"
+include = [ "src" ]
+ignore = [
+  "docs/examples/*.py",
+  "docs/examples/*.ipynb",
+  "tests/*.py",
+]
+typeCheckingMode = "strict"
+# Third-party libs in scientific Python often lack complete stubs
+reportMissingTypeStubs = false
+reportUnknownArgumentType = false
+reportUnknownLambdaType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
+
+[tool.pytest]
+ini_options.addopts = [
+  "--import-mode=importlib",
+  "-v",
+  "--cov",
+  "--cov-append",
+  "--cov-branch",
+  "--cov-report=xml",
+  "--junitxml=junit.xml",
+  "--durations=5",
+  "--basetemp=.pytest_tmp",
+]
+ini_options.doctest_optionflags = "NORMALIZE_WHITESPACE IGNORE_EXCEPTION_DETAIL NUMBER"
+ini_options.markers = [
+  "network: tests that make requests to external services",
+]
+ini_options.testpaths = [
+  "tests",
+]
+
+[tool.coverage]
+run.branch = true
+run.parallel = true
+run.source_pkgs = [
+  "tiny_osm",
+]
+paths.source = [ "src", "*/site-packages" ]
+report.exclude_lines = [
+  "if sys.platform",
+  "if TYPE_CHECKING:",
+]
+report.ignore_errors = true
+report.omit = [
+  "**/__init__.py",
+]
+
+[tool.git-cliff.changelog]
+header = """
+# Changelog
+
+All notable changes to this project will be documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+"""
+body = """
+{%- macro remote_url() -%}
+  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+
+{% if version -%}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+## [Unreleased]
+{% endif -%}
+
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group }}
+{%- for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}\
+{{ commit.message | split(pat="\\n") | first | upper_first | trim }}\
+{% if commit.breaking %} (**breaking**){% endif %}\
+{% if commit.remote.username %} by @{{ commit.remote.username }}{% endif %}\
+{% if commit.remote.pr_number %} in \
+[#{{ commit.remote.pr_number }}]({{ self::remote_url() }}/pull/{{ commit.remote.pr_number }})\
+{% endif %}
+{%- endfor %}
+{% endfor %}
+
+{%- if github.contributors | filter(attribute="is_first_time", value=true) | length != 0 %}
+### New Contributors
+{% for contributor in github.contributors | filter(attribute="is_first_time", value=true) %}
+- @{{ contributor.username }} made their first contribution\
+{% if contributor.pr_number %} in \
+[#{{ contributor.pr_number }}]({{ self::remote_url() }}/pull/{{ contributor.pr_number }})\
+{% endif %}
+{%- endfor %}
+{% endif %}\n
+"""
+footer = """
+{%- macro remote_url() -%}
+  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+
+{% for release in releases -%}
+{% if release.version -%}
+{% if release.previous.version -%}
+[{{ release.version | trim_start_matches(pat="v") }}]: \
+{{ self::remote_url() }}/compare/{{ release.previous.version }}...{{ release.version }}
+{% endif -%}
+{% else -%}
+{% if release.previous.version -%}
+[unreleased]: {{ self::remote_url() }}/compare/{{ release.previous.version }}...HEAD
+{% endif -%}
+{% endif -%}
+{% endfor %}"""
+trim = true
+
+[tool.git-cliff.git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+commit_parsers = [
+  { message = "^feat", group = "Added" },
+  { message = "^fix", group = "Fixed" },
+  { message = "^perf", group = "Changed" },
+  { message = "^refactor", group = "Changed" },
+  { message = "^revert", group = "Fixed" },
+  { message = "^style", group = "Changed" },
+  { message = "^docs", skip = true },
+  { message = "^test", skip = true },
+  { message = "^chore", skip = true },
+  { message = "^ci", skip = true },
+  { message = "^build", skip = true },
+  { message = "\\[skip ci\\]", skip = true },
+  { message = "^Merge", skip = true },
+]
+protect_breaking_commits = true
+filter_commits = false
+tag_pattern = "v[0-9].*"
+topo_order = false
+sort_commits = "newest"
+
+[tool.jupytext]
+formats = "ipynb,py:percent"
+notebook_metadata_filter = "kernelspec,jupytext"
+cell_metadata_filter = "-all"

@@ -1,0 +1,385 @@
+"""Tests for tiny_osm._geojson - OSM element → GeoJSON Feature conversion."""
+
+from __future__ import annotations
+
+from tiny_osm._geojson import (
+    _assemble_rings,
+    _is_area,
+    _is_closed,
+    _node_to_feature,
+    _relation_to_feature,
+    _ring_contains_point,
+    _way_to_feature,
+    elements_to_features,
+)
+
+# ---------------------------------------------------------------------------
+# _is_area - the closed-way-is-area heuristic
+# ---------------------------------------------------------------------------
+
+
+class TestIsArea:
+    def test_area_yes_is_polygon(self):
+        assert _is_area({"highway": "pedestrian", "area": "yes"})
+
+    def test_area_no_overrides_area_keys(self):
+        # Explicit area=no wins even if `natural` or `landuse` is present
+        assert not _is_area({"natural": "water", "area": "no"})
+
+    def test_natural_water_is_polygon(self):
+        assert _is_area({"natural": "water"})
+
+    def test_natural_coastline_is_line(self):
+        assert not _is_area({"natural": "coastline"})
+
+    def test_waterway_river_is_line_even_when_closed(self):
+        # Riverbanks drawn as closed ways are still lines unless tagged otherwise
+        assert not _is_area({"waterway": "river"})
+
+    def test_waterway_riverbank_is_polygon(self):
+        # riverbank/dock/boatyard are area-valued `waterway` types
+        assert _is_area({"waterway": "riverbank"})
+
+    def test_building_is_polygon(self):
+        assert _is_area({"building": "yes"})
+
+    def test_landuse_basin_is_polygon(self):
+        assert _is_area({"landuse": "basin"})
+
+    def test_highway_residential_is_line(self):
+        assert not _is_area({"highway": "residential"})
+
+    def test_empty_tags_is_line(self):
+        assert not _is_area({})
+
+
+# ---------------------------------------------------------------------------
+# _is_closed - ring closure detection
+# ---------------------------------------------------------------------------
+
+
+class TestIsClosed:
+    def test_closed_square(self):
+        assert _is_closed([[0, 0], [1, 0], [1, 1], [0, 0]])
+
+    def test_open_line(self):
+        assert not _is_closed([[0, 0], [1, 0], [2, 0]])
+
+    def test_too_few_points(self):
+        # Three points can't close into a valid ring
+        assert not _is_closed([[0, 0], [1, 0], [0, 0]])
+
+
+# ---------------------------------------------------------------------------
+# _node_to_feature
+# ---------------------------------------------------------------------------
+
+
+class TestNodeToFeature:
+    def test_untagged_node_is_dropped(self):
+        node = {"type": "node", "id": 1, "lat": 30.25, "lon": -97.75}
+        assert _node_to_feature(node) is None
+
+    def test_tagged_node_becomes_point(self):
+        node = {
+            "type": "node",
+            "id": 42,
+            "lat": 30.25,
+            "lon": -97.75,
+            "tags": {"highway": "traffic_signals"},
+        }
+        feat = _node_to_feature(node)
+        assert feat is not None
+        assert feat["type"] == "Feature"
+        assert feat["id"] == "node/42"
+        assert feat["geometry"] == {"type": "Point", "coordinates": [-97.75, 30.25]}
+        assert feat["properties"]["osm_type"] == "node"
+        assert feat["properties"]["osm_id"] == 42
+        assert feat["properties"]["highway"] == "traffic_signals"
+
+
+# ---------------------------------------------------------------------------
+# _way_to_feature
+# ---------------------------------------------------------------------------
+
+
+def _way(*pts: tuple[float, float], way_id: int = 1, tags: dict[str, str] | None = None) -> dict:
+    return {
+        "type": "way",
+        "id": way_id,
+        "tags": tags or {},
+        "geometry": [{"lat": lat, "lon": lon} for lon, lat in pts],
+    }
+
+
+class TestWayToFeature:
+    def test_open_way_becomes_linestring(self):
+        w = _way((-97.75, 30.25), (-97.74, 30.26), tags={"highway": "residential"})
+        feat = _way_to_feature(w)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "LineString"
+        assert feat["geometry"]["coordinates"] == [[-97.75, 30.25], [-97.74, 30.26]]
+
+    def test_closed_area_way_becomes_polygon(self):
+        w = _way(
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (0.0, 0.0),
+            tags={"natural": "water"},
+        )
+        feat = _way_to_feature(w)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
+        # Polygon coordinates are [[ring], ...] - nested one level
+        assert feat["geometry"]["coordinates"][0][0] == [0.0, 0.0]
+
+    def test_closed_road_stays_a_linestring(self):
+        # Closed loop of highway=residential is a cul-de-sac, not a polygon
+        w = _way(
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 0.0),
+            tags={"highway": "residential"},
+        )
+        feat = _way_to_feature(w)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "LineString"
+
+    def test_empty_geometry_is_dropped(self):
+        w = {"type": "way", "id": 1, "tags": {"highway": "residential"}, "geometry": []}
+        assert _way_to_feature(w) is None
+
+    def test_single_point_way_is_dropped(self):
+        w = _way((0.0, 0.0), tags={"highway": "residential"})
+        assert _way_to_feature(w) is None
+
+
+# ---------------------------------------------------------------------------
+# _assemble_rings - multipolygon ring stitching
+# ---------------------------------------------------------------------------
+
+
+class TestAssembleRings:
+    def test_already_closed_ring_passes_through(self):
+        ring = [[0, 0], [1, 0], [1, 1], [0, 0]]
+        assert _assemble_rings([ring]) == [ring]
+
+    def test_two_fragments_forward_stitch(self):
+        # Two half-rings that share endpoints: (0,0)->(1,0)->(1,1) and (1,1)->(0,1)->(0,0)
+        a = [[0, 0], [1, 0], [1, 1]]
+        b = [[1, 1], [0, 1], [0, 0]]
+        rings = _assemble_rings([a, b])
+        assert len(rings) == 1
+        assert rings[0][0] == rings[0][-1] == [0, 0]
+        assert len(rings[0]) == 5
+
+    def test_two_fragments_reverse_stitch(self):
+        # b starts at the wrong end and needs to be reversed
+        a = [[0, 0], [1, 0], [1, 1]]
+        b_reversed = [[0, 0], [0, 1], [1, 1]]  # needs reversal to chain onto a
+        rings = _assemble_rings([a, b_reversed])
+        assert len(rings) == 1
+
+    def test_four_fragments_close_square(self):
+        a = [[0, 0], [1, 0]]
+        b = [[1, 0], [1, 1]]
+        c = [[1, 1], [0, 1]]
+        d = [[0, 1], [0, 0]]
+        rings = _assemble_rings([a, b, c, d])
+        assert len(rings) == 1
+
+    def test_dangling_fragment_is_dropped(self):
+        # Single unclosable segment produces no ring
+        a = [[0, 0], [1, 0]]
+        assert _assemble_rings([a]) == []
+
+    def test_two_disjoint_rings(self):
+        ring1 = [[0, 0], [1, 0], [1, 1], [0, 0]]
+        ring2 = [[10, 10], [11, 10], [11, 11], [10, 10]]
+        rings = _assemble_rings([ring1, ring2])
+        assert len(rings) == 2
+
+
+# ---------------------------------------------------------------------------
+# _ring_contains_point
+# ---------------------------------------------------------------------------
+
+
+class TestRingContainsPoint:
+    def _square(self) -> list[list[float]]:
+        return [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]
+
+    def test_point_inside(self):
+        assert _ring_contains_point(self._square(), [5, 5])
+
+    def test_point_outside(self):
+        assert not _ring_contains_point(self._square(), [15, 5])
+
+    def test_point_far_outside(self):
+        assert not _ring_contains_point(self._square(), [-5, -5])
+
+
+# ---------------------------------------------------------------------------
+# _relation_to_feature - multipolygon assembly end-to-end
+# ---------------------------------------------------------------------------
+
+
+def _member(role: str, coords: list[tuple[float, float]], *, ref: int = 0) -> dict:
+    """Multipolygon relation member with inline geometry (as from `out geom;`)."""
+    return {
+        "type": "way",
+        "ref": ref,
+        "role": role,
+        "geometry": [{"lat": lat, "lon": lon} for lon, lat in coords],
+    }
+
+
+class TestRelationToFeature:
+    def test_non_multipolygon_is_dropped(self):
+        rel = {
+            "type": "relation",
+            "id": 1,
+            "tags": {"type": "route"},
+            "members": [],
+        }
+        assert _relation_to_feature(rel) is None
+
+    def test_simple_multipolygon_becomes_polygon(self):
+        outer = _member(
+            "outer",
+            [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)],
+        )
+        rel = {
+            "type": "relation",
+            "id": 5,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [outer],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
+        assert feat["id"] == "relation/5"
+        # One ring = outer, no holes
+        assert len(feat["geometry"]["coordinates"]) == 1
+
+    def test_multipolygon_with_inner_hole(self):
+        # Outer 20x20 square, inner 2x2 hole fully contained
+        outer = _member(
+            "outer",
+            [(0, 0), (20, 0), (20, 20), (0, 20), (0, 0)],
+        )
+        inner = _member(
+            "inner",
+            [(5, 5), (7, 5), (7, 7), (5, 7), (5, 5)],
+        )
+        rel = {
+            "type": "relation",
+            "id": 6,
+            "tags": {"type": "multipolygon", "landuse": "basin"},
+            "members": [outer, inner],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
+        # Two rings: [outer, inner]
+        assert len(feat["geometry"]["coordinates"]) == 2
+
+    def test_multipolygon_with_two_disjoint_outers_is_multipolygon(self):
+        outer_a = _member(
+            "outer",
+            [(0, 0), (5, 0), (5, 5), (0, 5), (0, 0)],
+        )
+        outer_b = _member(
+            "outer",
+            [(100, 100), (105, 100), (105, 105), (100, 105), (100, 100)],
+        )
+        rel = {
+            "type": "relation",
+            "id": 7,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [outer_a, outer_b],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "MultiPolygon"
+        assert len(feat["geometry"]["coordinates"]) == 2
+
+    def test_fragmented_outer_is_stitched(self):
+        # Outer built from 4 open segments
+        a = _member("outer", [(0, 0), (10, 0)])
+        b = _member("outer", [(10, 0), (10, 10)])
+        c = _member("outer", [(10, 10), (0, 10)])
+        d = _member("outer", [(0, 10), (0, 0)])
+        rel = {
+            "type": "relation",
+            "id": 8,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [a, b, c, d],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
+
+
+# ---------------------------------------------------------------------------
+# elements_to_features - public entry point
+# ---------------------------------------------------------------------------
+
+
+class TestElementsToFeatures:
+    def test_empty_responses(self):
+        fc = elements_to_features([])
+        assert fc == {"type": "FeatureCollection", "features": []}
+
+    def test_empty_elements_in_response(self):
+        fc = elements_to_features([{"elements": []}, {"elements": []}])
+        assert fc == {"type": "FeatureCollection", "features": []}
+
+    def test_orphan_nodes_are_dropped_tagged_ways_kept(self):
+        response = {
+            "elements": [
+                # orphan untagged node (geometry-only vertex)
+                {"type": "node", "id": 1, "lat": 30.25, "lon": -97.75},
+                # tagged way that becomes a LineString
+                _way((-97.75, 30.25), (-97.74, 30.26), tags={"highway": "residential"}),
+                # tagged node that becomes a Point
+                {
+                    "type": "node",
+                    "id": 2,
+                    "lat": 30.25,
+                    "lon": -97.75,
+                    "tags": {"highway": "traffic_signals"},
+                },
+            ]
+        }
+        fc = elements_to_features([response])
+        assert len(fc["features"]) == 2
+        geom_types = {f["geometry"]["type"] for f in fc["features"]}
+        assert geom_types == {"LineString", "Point"}
+
+    def test_unknown_element_type_is_skipped(self):
+        fc = elements_to_features([{"elements": [{"type": "bogus", "id": 1}]}])
+        assert fc["features"] == []
+
+    def test_deduplicates_elements_across_responses(self):
+        # Same (type, id) appearing in two responses is emitted once.
+        way = _way((-97.75, 30.25), (-97.74, 30.26), way_id=42, tags={"highway": "residential"})
+        fc = elements_to_features([{"elements": [way]}, {"elements": [way]}])
+        assert len(fc["features"]) == 1
+        assert fc["features"][0]["id"] == "way/42"
+
+    def test_remark_is_logged(self, caplog, monkeypatch):
+        import logging
+
+        from tiny_osm._logging import logger
+
+        # tiny_osm's logger has propagate=False so caplog (which hooks the root
+        # logger) needs propagation re-enabled for the test.
+        monkeypatch.setattr(logger, "propagate", True)
+        response = {"remark": "runtime error: Query timed out", "elements": []}
+        with caplog.at_level(logging.WARNING, logger="tiny_osm"):
+            elements_to_features([response])
+        assert any("Query timed out" in rec.message for rec in caplog.records)

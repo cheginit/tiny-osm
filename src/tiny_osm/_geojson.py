@@ -1,0 +1,325 @@
+"""Convert Overpass API responses into GeoJSON Features.
+
+The Overpass queries built by :mod:`tiny_osm.osm_fetch` use ``out geom;``,
+so every way and every relation member already carries its lat/lon
+coordinates inline - no secondary node-ID lookup is needed.
+
+This module turns that raw response stream into a valid GeoJSON
+``FeatureCollection`` dict that can be fed directly to
+``geopandas.GeoDataFrame.from_features`` without any post-processing.
+Responses from multiple tile/layer queries are deduplicated by
+``(type, id)`` in a single pass, so callers can pass the full list of
+per-query responses straight through.
+
+Geometry rules
+--------------
+* ``node`` elements become ``Point`` features **only if they carry tags**.
+  Untagged nodes that appear in Overpass responses are orphan geometry
+  primitives and are silently dropped.
+* ``way`` elements become ``LineString`` features, unless the way is
+  closed and its tags mark it as an area (see :func:`_is_area`) - in
+  which case it becomes a ``Polygon``.
+* ``relation`` elements become ``Polygon`` or ``MultiPolygon`` features
+  **only when ``type=multipolygon``**.  Other relation types (routes,
+  boundaries, turn restrictions, …) are silently dropped: they don't fit
+  the highway/waterway/water-body data model tiny-osm targets.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tiny_osm._logging import logger
+
+__all__ = ["elements_to_features"]
+
+# ---------------------------------------------------------------------------
+# Tag heuristics
+# ---------------------------------------------------------------------------
+
+# Keys whose presence on a closed way marks it as an area (polygon).
+# Derived from the OSM wiki Polygon Features table, restricted to the tags
+# tiny-osm can plausibly return.  Tags not in this set default to "line",
+# so a closed road without ``area=yes`` stays a LineString.
+_AREA_KEYS: frozenset[str] = frozenset(
+    {
+        "amenity",
+        "basin",
+        "boundary",
+        "building",
+        "landuse",
+        "leisure",
+        "natural",
+        "place",
+        "water",
+        "waterway",  # e.g. waterway=riverbank, waterway=dock - closed = polygon
+    }
+)
+
+# ``natural`` values that stay as linestrings even when closed.
+_NATURAL_LINE_VALUES: frozenset[str] = frozenset({"coastline", "cliff", "ridge", "tree_row"})
+
+# ``waterway`` values that stay as linestrings even when closed.
+_WATERWAY_LINE_VALUES: frozenset[str] = frozenset(
+    {"river", "stream", "canal", "drain", "ditch", "brook", "tidal_channel"}
+)
+
+
+def _is_area(tags: dict[str, str]) -> bool:
+    """Return ``True`` if a closed way's tags imply a polygon geometry.
+
+    Implements the Polygon Features rule tree:
+
+    1. ``area=yes`` → always polygon
+    2. ``area=no`` → always line
+    3. ``natural=coastline|cliff|ridge|tree_row`` → line
+    4. ``waterway=river|stream|canal|...`` → line (even when closed)
+    5. Any area-implying key present → polygon
+    6. Otherwise → line
+    """
+    area = tags.get("area")
+    if area == "yes":
+        return True
+    if area == "no":
+        return False
+    if tags.get("natural") in _NATURAL_LINE_VALUES:
+        return False
+    if tags.get("waterway") in _WATERWAY_LINE_VALUES:
+        return False
+    return any(k in tags for k in _AREA_KEYS)
+
+
+# ---------------------------------------------------------------------------
+# Coordinate helpers
+# ---------------------------------------------------------------------------
+
+
+def _coords_from_geometry(geom: list[dict[str, float]]) -> list[list[float]]:
+    """Convert Overpass ``[{lat, lon}, ...]`` to GeoJSON ``[[lon, lat], ...]``."""
+    return [[p["lon"], p["lat"]] for p in geom]
+
+
+def _is_closed(coords: list[list[float]]) -> bool:
+    """A ring needs at least 4 points (3 unique + closure) and equal endpoints."""
+    return len(coords) >= 4 and coords[0] == coords[-1]
+
+
+def _make_feature(
+    osm_type: str,
+    osm_id: int,
+    geometry: dict[str, Any],
+    tags: dict[str, str],
+) -> dict[str, Any]:
+    """Assemble a GeoJSON Feature.
+
+    The ``id`` is a string of the form ``"way/12345"`` so that identifiers
+    remain unique across node/way/relation spaces.  Tags go directly into
+    ``properties``; an ``osm_type`` key is added so downstream code can
+    tell node-Points from way-LineStrings even after flattening into a
+    GeoDataFrame.
+    """
+    return {
+        "type": "Feature",
+        "id": f"{osm_type}/{osm_id}",
+        "geometry": geometry,
+        "properties": {"osm_type": osm_type, "osm_id": osm_id, **tags},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Element converters
+# ---------------------------------------------------------------------------
+
+
+def _node_to_feature(node: dict[str, Any]) -> dict[str, Any] | None:
+    tags = node.get("tags")
+    if not tags:
+        return None  # orphan member node - drop
+    return _make_feature(
+        "node",
+        node["id"],
+        {"type": "Point", "coordinates": [node["lon"], node["lat"]]},
+        tags,
+    )
+
+
+def _way_to_feature(way: dict[str, Any]) -> dict[str, Any] | None:
+    tags = way.get("tags") or {}
+    geometry = way.get("geometry")
+    if not geometry:
+        return None  # way outside queried bbox or otherwise empty
+
+    coords = _coords_from_geometry(geometry)
+    if len(coords) < 2:
+        return None
+
+    if _is_closed(coords) and _is_area(tags):
+        return _make_feature(
+            "way",
+            way["id"],
+            {"type": "Polygon", "coordinates": [coords]},
+            tags,
+        )
+    return _make_feature(
+        "way",
+        way["id"],
+        {"type": "LineString", "coordinates": coords},
+        tags,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Multipolygon ring assembly
+# ---------------------------------------------------------------------------
+
+
+def _assemble_rings(ways: list[list[list[float]]]) -> list[list[list[float]]]:  # noqa: C901
+    """Stitch a list of way coordinate sequences into closed rings.
+
+    Ways that arrive already closed pass through unchanged.  Open ways are
+    joined pairwise by shared endpoints - each iteration looks for a
+    remaining way whose first or last point matches the current chain's
+    first or last point, and extends (reversing if needed).  Fragments
+    that cannot be closed are logged and dropped.
+    """
+    closed: list[list[list[float]]] = []
+    remaining: list[list[list[float]]] = []
+    for way in ways:
+        if len(way) < 2:
+            continue
+        (closed if _is_closed(way) else remaining).append(way)
+
+    while remaining:
+        chain = list(remaining.pop(0))
+        extended = True
+        while extended and not _is_closed(chain):
+            extended = False
+            for i, way in enumerate(remaining):
+                if way[0] == chain[-1]:
+                    chain.extend(way[1:])
+                elif way[-1] == chain[-1]:
+                    chain.extend(reversed(way[:-1]))
+                elif way[-1] == chain[0]:
+                    chain = list(way) + chain[1:]
+                elif way[0] == chain[0]:
+                    chain = list(reversed(way)) + chain[1:]
+                else:
+                    continue
+                remaining.pop(i)
+                extended = True
+                break
+        if _is_closed(chain):
+            closed.append(chain)
+        else:
+            logger.debug(f"multipolygon fragment with {len(chain)} points could not close")
+    return closed
+
+
+def _ring_contains_point(ring: list[list[float]], point: list[float]) -> bool:
+    """Ray-casting point-in-ring test.  Input ring is assumed closed."""
+    x, y = point
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:  # noqa: C901
+    tags = relation.get("tags") or {}
+    if tags.get("type") != "multipolygon":
+        return None  # only multipolygon relations produce geometries here
+
+    outer_ways: list[list[list[float]]] = []
+    inner_ways: list[list[list[float]]] = []
+    for member in relation.get("members", []):
+        if member.get("type") != "way":
+            continue
+        member_geom = member.get("geometry")
+        if not member_geom:
+            continue
+        coords = _coords_from_geometry(member_geom)
+        if len(coords) < 2:
+            continue
+        # Members without an explicit role default to "outer" - matches the
+        # osmnx + JOSM convention for legacy relations.
+        if member.get("role") == "inner":
+            inner_ways.append(coords)
+        else:
+            outer_ways.append(coords)
+
+    outer_rings = _assemble_rings(outer_ways)
+    if not outer_rings:
+        return None
+    inner_rings = _assemble_rings(inner_ways)
+
+    # Each polygon starts as [outer]; we append its contained inner rings.
+    polygons: list[list[list[list[float]]]] = [[ring] for ring in outer_rings]
+    for inner in inner_rings:
+        for idx, outer in enumerate(outer_rings):
+            # A point on the inner ring is either inside its outer shell or
+            # inside no shell at all; testing the first vertex is sufficient.
+            if _ring_contains_point(outer, inner[0]):
+                polygons[idx].append(inner)
+                break
+
+    if len(polygons) == 1:
+        return _make_feature(
+            "relation",
+            relation["id"],
+            {"type": "Polygon", "coordinates": polygons[0]},
+            tags,
+        )
+    return _make_feature(
+        "relation",
+        relation["id"],
+        {"type": "MultiPolygon", "coordinates": polygons},
+        tags,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public entry point
+# ---------------------------------------------------------------------------
+
+
+def _element_to_feature(element: dict[str, Any]) -> dict[str, Any] | None:
+    """Dispatch a single OSM element to its type-specific converter."""
+    el_type = element.get("type")
+    if el_type == "node":
+        return _node_to_feature(element)
+    if el_type == "way":
+        return _way_to_feature(element)
+    if el_type == "relation":
+        return _relation_to_feature(element)
+    return None
+
+
+def elements_to_features(responses: list[dict[str, Any]]) -> dict[str, Any]:
+    """Convert Overpass responses into a GeoJSON FeatureCollection dict.
+
+    Elements are deduplicated by ``(type, id)`` across all responses - so
+    the same way appearing in two tile responses is emitted once.  Any
+    ``remark`` field present in a response is surfaced via the logger.
+    Orphan member nodes (nodes without tags) and relations other than
+    ``type=multipolygon`` are silently dropped.  The returned dict is a
+    valid GeoJSON FeatureCollection:
+
+    >>> fc = elements_to_features(responses)
+    >>> import geopandas as gpd
+    >>> gdf = gpd.GeoDataFrame.from_features(fc["features"], crs="EPSG:4326")
+    """
+    seen: dict[tuple[str, int], dict[str, Any]] = {}
+    for resp in responses:
+        if remark := resp.get("remark"):
+            logger.warning(f"Overpass remarked: {remark!r}")
+        for el in resp.get("elements", []):
+            seen.setdefault((el["type"], el["id"]), el)
+
+    features = [f for el in seen.values() if (f := _element_to_feature(el)) is not None]
+    return {"type": "FeatureCollection", "features": features}
