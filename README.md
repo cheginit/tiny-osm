@@ -23,13 +23,13 @@ constrained environments like AWS Lambda, minimal Docker images, or CI runners.
 
 `tiny-osm` exists for the narrower case where you just need **OSM features as clean
 GeoJSON**. It ships with presets for roads, waterways, and water bodies, and accepts any
-Overpass QL tag-filter for custom queries. It has one runtime dependency (`httpx`),
+Overpass QL tag-filter for custom queries. It has one runtime dependency (`httpx2`),
 installs in seconds, and returns standards-compliant GeoJSON that works with any
 downstream tool such as `geopandas`, `shapely`, or even a JavaScript map library.
 
 |               | `tiny-osm`              | `osmnx`                                      |
 | ------------- | ----------------------- | -------------------------------------------- |
-| Dependencies  | 1 (`httpx`)             | 7+ (`geopandas`, `shapely`, `networkx`, ...) |
+| Dependencies  | 1 (`httpx2`)            | 7+ (`geopandas`, `shapely`, `networkx`, ...) |
 | Output format | GeoJSON dicts           | GeoDataFrames/`networkx` graphs              |
 | Scope         | Any Overpass tag-filter | Full OSM toolkit                             |
 | API surface   | 1 function              | Dozens of modules                            |

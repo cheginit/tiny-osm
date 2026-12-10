@@ -14,7 +14,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-import httpx
+import httpx2
 
 try:
     from orjson import loads as _json_loads  # pyright: ignore[reportMissingImports]
@@ -51,9 +51,9 @@ _MAX_QUERY_AREA_M2 = 50_000 * 50_000  # 2 500 km²
 
 # Module-level HTTP clients — one per mirror so TCP/TLS connections are
 # reused across ``fetch`` calls for the lifetime of the process.
-_TIMEOUT = httpx.Timeout(_CLIENT_TIMEOUT)
-_CLIENTS: dict[str, httpx.Client] = {
-    mirror: httpx.Client(timeout=_TIMEOUT, headers=_HTTP_HEADERS) for mirror in _OVERPASS_MIRRORS
+_TIMEOUT = httpx2.Timeout(_CLIENT_TIMEOUT)
+_CLIENTS: dict[str, httpx2.Client] = {
+    mirror: httpx2.Client(timeout=_TIMEOUT, headers=_HTTP_HEADERS) for mirror in _OVERPASS_MIRRORS
 }
 
 
@@ -211,7 +211,7 @@ def _overpass_pause(mirror: str) -> None:
         try:
             resp = _CLIENTS[mirror].get(status_url, timeout=10)
             resp.raise_for_status()
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return  # unreachable - proceed anyway
 
         action, seconds = _parse_status(resp.text)
@@ -227,12 +227,12 @@ def _overpass_pause(mirror: str) -> None:
 
 def _is_retryable(exc: Exception) -> bool:
     """Return True for transient errors worth retrying."""
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, httpx2.HTTPStatusError):
         status = exc.response.status_code
         # 429: rate-limited - our slot is occupied by a still-running timed-out query;
         # _overpass_pause on the next attempt will poll /status and wait for a free slot.
         return status == 429 or status >= 500
-    return isinstance(exc, httpx.TransportError)
+    return isinstance(exc, httpx2.TransportError)
 
 
 def _fetch_one_query(query: str) -> dict[str, Any]:
@@ -260,12 +260,12 @@ def _fetch_one_query(query: str) -> dict[str, Any]:
                 resp = _CLIENTS[mirror].post(mirror, data={"data": query})
                 resp.raise_for_status()
                 return _json_loads(resp.content)
-            except httpx.HTTPStatusError as exc:
+            except httpx2.HTTPStatusError as exc:
                 last_exc = exc
                 if not _is_retryable(exc):
                     raise
                 logger.info(f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…")
-            except httpx.TransportError as exc:
+            except httpx2.TransportError as exc:
                 last_exc = exc
                 logger.debug(f"Transport error on {mirror!r}: {exc}; trying next mirror…")
                 time.sleep(_TRANSPORT_BACKOFF)
