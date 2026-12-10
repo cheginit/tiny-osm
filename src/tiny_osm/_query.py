@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+from tiny_osm.exceptions import ValidationError
+
 OVERPASS_SERVER_TIMEOUT = 180  # seconds the server spends executing the query
 _MAX_QUERY_AREA_M2 = 50_000 * 50_000  # 2 500 km²
 
@@ -41,10 +43,10 @@ def validate_bbox(left: float, bottom: float, right: float, top: float) -> None:
     """Validate that the bbox is a well-formed WGS84 bounding box."""
     if left >= right:
         msg = f"left ({left}) must be less than right ({right})"
-        raise ValueError(msg)
+        raise ValidationError(msg)
     if bottom >= top:
         msg = f"bottom ({bottom}) must be less than top ({top})"
-        raise ValueError(msg)
+        raise ValidationError(msg)
 
 
 def build_overpass_query(

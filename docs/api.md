@@ -1,6 +1,6 @@
 # API reference
 
-The public function, its filter presets, the logging setup, and the error it raises.
+The public function, its filter presets, the logging setup, and the errors it raises.
 
 ::: tiny_osm.fetch
 
@@ -9,3 +9,5 @@ The public function, its filter presets, the logging setup, and the error it rai
 ::: tiny_osm.configure_logger
 
 ::: tiny_osm.OverpassError
+
+::: tiny_osm.ValidationError
