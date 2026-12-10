@@ -86,6 +86,24 @@ parks = tiny_osm.fetch(*bbox, osm_filter='["leisure"="park"]')
 - Deduplicates elements across tile boundaries
 - Applies the OSM polygon-features rule tree (area=yes/no, coastline exceptions, etc.)
 
+### Overpass servers
+
+`fetch` tries overpass-api.de, then overpass.private.coffee. Pick other interpreter URLs
+with the `servers` argument or the `TINY_OSM_SERVERS` environment variable
+(comma-separated); the argument wins over the variable.
+
+```python
+fc = tiny_osm.fetch(
+    *bbox,
+    osm_filter=tiny_osm.OSMFilters.HIGHWAY,
+    servers=["https://maps.mail.ru/osm/tools/overpass/api/interpreter"],
+)
+```
+
+```bash
+export TINY_OSM_SERVERS="https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass-api.de/api/interpreter"
+```
+
 ## Contributing
 
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
