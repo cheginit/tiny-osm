@@ -502,6 +502,21 @@ class TestElementsToFeatures:
         fc = elements_to_features([{"elements": [broken, rel, good]}])
         assert sorted(f["id"] for f in fc["features"]) == ["relation/2", "way/4"]
 
+    def test_complete_copy_wins_over_one_with_a_missing_node(self):
+        complete = _way((0, 0), (1, 1), way_id=5, tags={"highway": "residential"})
+        broken = {**complete, "geometry": [complete["geometry"][0], None]}
+        outer = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
+        inner = _member("inner", [(4, 4), (6, 4), (6, 6), (4, 6), (4, 4)])
+        rel = {"type": "relation", "id": 6, "tags": {"type": "multipolygon", "natural": "water"}}
+        rel_broken = {**rel, "members": [outer, {**inner, "geometry": [None]}]}
+        rel_complete = {**rel, "members": [outer, inner]}
+        fc = elements_to_features(
+            [{"elements": [broken, rel_broken]}, {"elements": [complete, rel_complete]}]
+        )
+        by_id = {f["id"]: f for f in fc["features"]}
+        assert set(by_id) == {"way/5", "relation/6"}
+        assert len(by_id["relation/6"]["geometry"]["coordinates"]) == 2
+
     def test_unknown_element_type_is_skipped(self):
         fc = elements_to_features([{"elements": [{"type": "bogus", "id": 1}]}])
         assert fc["features"] == []

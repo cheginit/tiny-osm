@@ -352,6 +352,13 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:  # 
 # ---------------------------------------------------------------------------
 
 
+def _missing_node(element: dict[str, Any]) -> bool:
+    """Return ``True`` if the element's geometry, or a member's, has a ``null`` node."""
+    geometries = [element.get("geometry") or []]
+    geometries += [m.get("geometry") or [] for m in element.get("members", [])]
+    return any(None in geom for geom in geometries)
+
+
 def _element_to_feature(element: dict[str, Any]) -> dict[str, Any] | None:
     """Dispatch a single OSM element to its type-specific converter."""
     el_type = element.get("type")
@@ -383,7 +390,10 @@ def elements_to_features(responses: list[dict[str, Any]]) -> dict[str, Any]:
         if remark := resp.get("remark"):
             logger.warning(f"Overpass remarked: {remark!r}")
         for el in resp.get("elements", []):
-            seen.setdefault((el["type"], el["id"]), el)
+            key = (el["type"], el["id"])
+            # A copy missing a node loses to a complete copy from another tile or mirror.
+            if key not in seen or (_missing_node(seen[key]) and not _missing_node(el)):
+                seen[key] = el
 
     features = [f for el in seen.values() if (f := _element_to_feature(el)) is not None]
     return {"type": "FeatureCollection", "features": features}
