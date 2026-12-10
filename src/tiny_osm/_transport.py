@@ -100,18 +100,17 @@ def _parse_status(text: str) -> tuple[str, float]:
     lines = text.strip().splitlines()
 
     # Rate limit: 0 means the mirror has no slot management (e.g. private.coffee).
+    rate_idx = next((i for i, line in enumerate(lines) if line.startswith("Rate limit:")), None)
     rate_limit = 0
-    for line in lines:
-        if line.startswith("Rate limit:"):
-            with contextlib.suppress(IndexError, ValueError):
-                rate_limit = int(line.split(":")[1].strip())
-            break
-    if rate_limit == 0:
+    if rate_idx is not None:
+        with contextlib.suppress(IndexError, ValueError):
+            rate_limit = int(lines[rate_idx].split(":")[1].strip())
+    if rate_idx is None or rate_limit == 0:
         return ("done", 0.0)
 
-    # Line index 4 holds the slot-availability status when rate_limit > 0.
+    # The slot-availability status follows the rate-limit line.
     try:
-        slot_line = lines[4]
+        slot_line = lines[rate_idx + 1]
         first = slot_line.split()[0]
     except IndexError:
         return ("done", 0.0)
@@ -154,7 +153,9 @@ def _overpass_pause(mirror: str) -> None:
     unreachable the function returns immediately so the query is attempted
     regardless.
     """
-    status_url = mirror.replace("/interpreter", "/status")
+    if not mirror.endswith("/interpreter"):
+        return  # no known /status page for this URL
+    status_url = mirror.removesuffix("/interpreter") + "/status"
 
     for _ in range(_STATUS_POLL_MAX):
         try:

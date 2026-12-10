@@ -59,6 +59,22 @@ class TestOverpassPause:
         with self._patch_client_get(side_effect=httpx2.ConnectError("unreachable")):
             _overpass_pause(_MIRROR)  # must not raise
 
+    def test_slot_line_follows_rate_limit_without_announced_endpoint(self):
+        status = "Connected as: 1\nCurrent time: T\nRate limit: 2\n2 slots available now.\nCurrently running queries:"
+        with (
+            self._patch_client_get(return_value=_mock_status(status)),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
+            _overpass_pause(_MIRROR)
+        mock_sleep.assert_not_called()
+
+    def test_server_without_interpreter_path_skips_status(self):
+        mock_client = MagicMock(spec=httpx2.Client)
+        url = "https://overpass.example.org/query"
+        with patch.dict("tiny_osm._transport._CLIENTS", {url: mock_client}):
+            _overpass_pause(url)
+        mock_client.get.assert_not_called()
+
     def test_polls_until_slot_available(self):
         no_slot = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: x\nRate limit: 2\n0 slots available now.\nCurrently running queries:"
         has_slot = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: x\nRate limit: 2\n1 slots available now.\nCurrently running queries:"
