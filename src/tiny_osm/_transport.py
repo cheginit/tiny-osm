@@ -191,7 +191,8 @@ def _is_retryable(exc: Exception) -> bool:
         status = exc.response.status_code
         # 429: rate-limited - our slot is occupied by a still-running timed-out query;
         # _overpass_pause on the next attempt will poll /status and wait for a free slot.
-        return status == 429 or status >= 500
+        # A redirect, 403, or 406 (a ban) is about this mirror; the next one may answer.
+        return 300 <= status < 400 or status in (403, 406, 429) or status >= 500
     return isinstance(exc, httpx2.RequestError)
 
 
@@ -238,7 +239,7 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
     """Send one query, rotating across mirrors and retrying on transient errors.
 
     Each "round" tries every mirror in *servers* once.  On a
-    transient error (429/503/504, a transport, decoding, or redirect-loop error, a 200 response that is not
+    transient error (a 3xx, 403, 406, 429, or 5xx, a transport, decoding, or redirect-loop error, a 200 response that is not
     JSON, which a mirror sends when its database is down, or JSON that reports a
     runtime error or a ban) the next mirror is
     tried *immediately* - because the primary mirror's 504 often comes back
