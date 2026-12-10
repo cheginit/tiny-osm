@@ -30,7 +30,7 @@ dynamic = [
   "version",
 ]
 dependencies = [
-  "httpx",
+  "httpx2",
 ]
 optional-dependencies.dev = [
   "geopandas>=1",

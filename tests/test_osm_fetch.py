@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 
 import tiny_osm
@@ -77,8 +77,8 @@ _MIRROR = "https://overpass-api.de/api/interpreter"
 
 
 def _mock_status(text: str) -> MagicMock:
-    """Return a mock httpx.Response whose .text == text."""
-    m = MagicMock(spec=httpx.Response)
+    """Return a mock httpx2.Response whose .text == text."""
+    m = MagicMock(spec=httpx2.Response)
     m.text = text
     m.raise_for_status = MagicMock()
     return m
@@ -87,7 +87,7 @@ def _mock_status(text: str) -> MagicMock:
 class TestOverpassPause:
     def _patch_client_get(self, return_value=None, side_effect=None):
         """Patch the module-level client's .get for a single mirror."""
-        mock_client = MagicMock(spec=httpx.Client)
+        mock_client = MagicMock(spec=httpx2.Client)
         if side_effect is not None:
             mock_client.get.side_effect = side_effect
         else:
@@ -114,7 +114,7 @@ class TestOverpassPause:
             mock_sleep.assert_called_once_with(7.0)
 
     def test_returns_immediately_on_status_error(self):
-        with self._patch_client_get(side_effect=httpx.ConnectError("unreachable")):
+        with self._patch_client_get(side_effect=httpx2.ConnectError("unreachable")):
             _overpass_pause(_MIRROR)  # must not raise
 
     def test_polls_until_slot_available(self):
@@ -129,10 +129,10 @@ class TestOverpassPause:
             assert mock_sleep.call_count == 2  # slept twice before slot was free
 
 
-def _http_error(status: int) -> httpx.HTTPStatusError:
-    req = httpx.Request("POST", _MIRROR)
-    resp = httpx.Response(status, request=req)
-    return httpx.HTTPStatusError(str(status), request=req, response=resp)
+def _http_error(status: int) -> httpx2.HTTPStatusError:
+    req = httpx2.Request("POST", _MIRROR)
+    resp = httpx2.Response(status, request=req)
+    return httpx2.HTTPStatusError(str(status), request=req, response=resp)
 
 
 class TestIsRetryable:
@@ -155,7 +155,7 @@ class TestIsRetryable:
         assert not _is_retryable(_http_error(400))
 
     def test_transport_error_is_retryable(self):
-        assert _is_retryable(httpx.ConnectError("connection refused"))
+        assert _is_retryable(httpx2.ConnectError("connection refused"))
 
 
 class TestQueryOsmByBbox:
