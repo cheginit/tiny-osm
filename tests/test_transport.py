@@ -10,6 +10,7 @@ import pytest
 
 from tiny_osm._transport import (
     _COOLDOWN_UNTIL,
+    _client,
     _is_retryable,
     _overpass_pause,
     fetch_one_query,
@@ -38,13 +39,21 @@ class TestOverpassPause:
 
     def test_returns_immediately_when_slots_available(self):
         status = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: x\nRate limit: 2\n2 slots available now.\nCurrently running queries:"
-        with self._patch_client_get(return_value=_mock_status(status)):
+        with (
+            self._patch_client_get(return_value=_mock_status(status)),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
             _overpass_pause(_MIRROR)  # must return without sleeping
+        mock_sleep.assert_not_called()
 
     def test_returns_immediately_for_zero_rate_limit(self):
         status = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: none\nRate limit: 0\nCurrently running queries:"
-        with self._patch_client_get(return_value=_mock_status(status)):
+        with (
+            self._patch_client_get(return_value=_mock_status(status)),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
             _overpass_pause(_MIRROR)  # private.coffee pattern - no slot management
+        mock_sleep.assert_not_called()
 
     def test_waits_when_slot_line_says_slot_available_after(self):
         status = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: x\nRate limit: 2\nSlot available after: 2026-01-01T00:00:00Z, in 7 seconds.\nCurrently running queries:"
@@ -56,8 +65,12 @@ class TestOverpassPause:
             mock_sleep.assert_called_once_with(7.0)
 
     def test_returns_immediately_on_status_error(self):
-        with self._patch_client_get(side_effect=httpx2.ConnectError("unreachable")):
+        with (
+            self._patch_client_get(side_effect=httpx2.ConnectError("unreachable")),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
             _overpass_pause(_MIRROR)  # must not raise
+        mock_sleep.assert_not_called()
 
     def test_slot_line_follows_rate_limit_without_announced_endpoint(self):
         status = "Connected as: 1\nCurrent time: T\nRate limit: 2\n2 slots available now.\nCurrently running queries:"
@@ -211,6 +224,24 @@ class TestFetchOneQuery:
         ):
             assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
 
+    def test_400_raises_without_trying_the_next_mirror(self):
+        hits: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            hits.append(str(req.url))
+            return httpx2.Response(400)
+
+        clients = {
+            u: httpx2.Client(transport=httpx2.MockTransport(handler)) for u in (_MIRROR, _MIRROR_B)
+        }
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", clients),
+            patch("tiny_osm._transport.time.sleep"),
+            pytest.raises(httpx2.HTTPStatusError),
+        ):
+            fetch_one_query("q", [_MIRROR, _MIRROR_B])
+        assert hits == [_MIRROR]
+
     def test_remark_without_runtime_error_is_an_answer(self):
         body = {"elements": [], "remark": "runtime remark: Timeout is 180 and maxsize is 512 MB."}
         with _mock_clients({_MIRROR: httpx2.Response(200, json=body)}):
@@ -310,3 +341,11 @@ class TestRateLimitCooldown:
             assert fetch_one_query("q", [_MIRROR_B]) == {"elements": []}
         (waited,), _ = mock_sleep.call_args
         assert 29 < waited <= 30
+
+
+def test_client_identifies_tiny_osm():
+    with patch.dict("tiny_osm._transport._CLIENTS", clear=True):
+        headers = _client(_MIRROR).headers
+        _client(_MIRROR).close()
+    assert headers["User-Agent"].startswith("tiny-osm")
+    assert "github.com/cheginit/tiny-osm" in headers["Referer"]

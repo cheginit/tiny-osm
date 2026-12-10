@@ -65,12 +65,17 @@ class TestSubdivideBbox:
     def test_large_bbox_splits(self):
         # 10deg x 10deg box -- well over 2500 km2
         tiles = subdivide_bbox(-100.0, 25.0, -90.0, 35.0)
-        assert len(tiles) > 1
-        # All tiles together should cover the original extent
-        all_lefts = [t[0] for t in tiles]
-        all_tops = [t[3] for t in tiles]
-        assert min(all_lefts) == pytest.approx(-100.0)
-        assert max(all_tops) == pytest.approx(35.0)
+        n = math.isqrt(len(tiles))
+        assert len(tiles) == n * n > 1
+        # The tiles form an n x n grid that covers the box with no gap or overlap.
+        lefts = sorted({t[0] for t in tiles})
+        bottoms = sorted({t[1] for t in tiles})
+        assert len(lefts) == len(bottoms) == n
+        assert lefts[0] == -100.0
+        assert max(t[2] for t in tiles) == pytest.approx(-90.0)
+        assert bottoms[0] == 25.0
+        assert max(t[3] for t in tiles) == pytest.approx(35.0)
+        assert sum((t[2] - t[0]) * (t[3] - t[1]) for t in tiles) == pytest.approx(100.0)
 
 
 class TestBuildOverpassQuery:

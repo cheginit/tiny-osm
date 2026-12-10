@@ -91,3 +91,40 @@ class TestServers:
     def test_empty_servers_raises(self):
         with pytest.raises(tiny_osm.ValidationError, match="at least one"):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[])
+
+
+class TestFetchAcrossTiles:
+    # About 2 x 2 degrees at 30 N: well over the 2,500 km2 tile cap.
+    _BBOX = (-98.0, 30.0, -96.0, 32.0)
+
+    def _clients(self, handler):
+        return patch.dict(
+            "tiny_osm._transport._CLIENTS",
+            {_MIRROR: httpx2.Client(transport=httpx2.MockTransport(handler))},
+        )
+
+    def test_way_in_several_tiles_is_returned_once(self):
+        way = {
+            "type": "way",
+            "id": 7,
+            "tags": {"highway": "primary"},
+            "geometry": [{"lat": 31.0, "lon": -97.0}, {"lat": 31.1, "lon": -97.1}],
+        }
+        posts: list[bytes] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            posts.append(req.content)
+            return httpx2.Response(200, json={"elements": [way]})
+
+        with self._clients(handler):
+            fc = tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[_MIRROR])
+        assert len(posts) > 1
+        assert len(set(posts)) == len(posts)
+        assert [f["id"] for f in fc["features"]] == ["way/7"]
+
+    def test_server_failure_raises_overpass_error(self):
+        with (
+            self._clients(lambda _req: httpx2.Response(400)),
+            pytest.raises(tiny_osm.OverpassError),
+        ):
+            tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[_MIRROR])
