@@ -228,6 +228,24 @@ class TestRateLimitCooldown:
         assert hits == [_MIRROR, _MIRROR_B, _MIRROR_B]
         mock_sleep.assert_not_called()
 
+    def test_expired_cooldown_keeps_the_caller_order(self):
+        hits: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            hits.append(str(req.url))
+            return httpx2.Response(200, json={"elements": []})
+
+        clients = {
+            u: httpx2.Client(transport=httpx2.MockTransport(handler)) for u in (_MIRROR, _MIRROR_B)
+        }
+        expired = time.monotonic() - 100
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", clients),
+            patch.dict("tiny_osm._transport._COOLDOWN_UNTIL", {_MIRROR: expired}, clear=True),
+        ):
+            fetch_one_query("q", [_MIRROR, _MIRROR_B])
+        assert hits == [_MIRROR]
+
     def test_status_429_starts_cooldown(self):
         client = httpx2.Client(transport=httpx2.MockTransport(lambda _req: httpx2.Response(429)))
         with (

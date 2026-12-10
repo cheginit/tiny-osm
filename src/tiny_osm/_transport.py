@@ -225,8 +225,10 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
     """
     last_exc: Exception | None = None
     for round_idx in range(_REQUEST_ROUNDS):
-        # Mirrors cooling down after a 429 go last, soonest-available first.
-        for mirror in sorted(servers, key=lambda m: _COOLDOWN_UNTIL.get(m, 0.0)):
+        # Mirrors cooling down after a 429 go last, soonest-available first; the rest keep
+        # the caller's order.
+        now = time.monotonic()
+        for mirror in sorted(servers, key=lambda m: max(_COOLDOWN_UNTIL.get(m, 0.0) - now, 0.0)):
             # On retry rounds, check /status first: by now the rate-limit
             # window has likely reset and /status reflects real availability.
             # On the first round we skip the check - /status only tracks
