@@ -182,7 +182,7 @@ def _is_retryable(exc: Exception) -> bool:
         # 429: rate-limited - our slot is occupied by a still-running timed-out query;
         # _overpass_pause on the next attempt will poll /status and wait for a free slot.
         return status == 429 or status >= 500
-    return isinstance(exc, httpx2.TransportError)
+    return isinstance(exc, httpx2.RequestError)
 
 
 def _overpass_error_line(text: str) -> str:
@@ -214,7 +214,7 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
     """Send one query, rotating across mirrors and retrying on transient errors.
 
     Each "round" tries every mirror in *servers* once.  On a
-    transient error (429/503/504, a transport error, a 200 response that is not
+    transient error (429/503/504, a transport, decoding, or redirect-loop error, a 200 response that is not
     JSON, which a mirror sends when its database is down, or JSON that reports a
     runtime error or a ban) the next mirror is
     tried *immediately* - because the primary mirror's 504 often comes back
@@ -247,9 +247,9 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
                     raise
                 _cool_down_on_429(mirror, exc)
                 logger.info(f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…")
-            except httpx2.TransportError as exc:
+            except httpx2.RequestError as exc:  # transport, decoding, or redirect-loop error
                 last_exc = exc
-                logger.debug(f"Transport error on {mirror!r}: {exc}; trying next mirror…")
+                logger.debug(f"Request error on {mirror!r}: {exc}; trying next mirror…")
                 time.sleep(_TRANSPORT_BACKOFF)
             else:
                 try:

@@ -175,6 +175,26 @@ class TestFetchOneQuery:
         with _mock_clients(responses):
             assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
 
+    @pytest.mark.parametrize(
+        "error", [httpx2.DecodingError("bad gzip"), httpx2.TooManyRedirects("loop")]
+    )
+    def test_request_error_falls_over(self, error):
+        def fail(_req: httpx2.Request) -> httpx2.Response:
+            raise error
+
+        good = {"elements": [{"type": "way", "id": 1}]}
+        clients = {
+            _MIRROR: httpx2.Client(transport=httpx2.MockTransport(fail)),
+            _MIRROR_B: httpx2.Client(
+                transport=httpx2.MockTransport(lambda _req: httpx2.Response(200, json=good))
+            ),
+        }
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", clients),
+            patch("tiny_osm._transport.time.sleep"),
+        ):
+            assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
+
     def test_remark_without_runtime_error_is_an_answer(self):
         body = {"elements": [], "remark": "runtime remark: Timeout is 180 and maxsize is 512 MB."}
         with _mock_clients({_MIRROR: httpx2.Response(200, json=body)}):
