@@ -22,6 +22,7 @@ except ImportError:
 
 from tiny_osm._logging import logger
 from tiny_osm._query import OVERPASS_SERVER_TIMEOUT
+from tiny_osm.exceptions import ValidationError
 
 _SERVERS_ENV = "TINY_OSM_SERVERS"  # comma-separated interpreter URLs
 _OVERPASS_MIRRORS = [
@@ -66,7 +67,7 @@ def resolve_servers(servers: Sequence[str] | None) -> list[str]:
     resolved = [s for s in resolved if s]
     if not resolved:
         msg = "servers must contain at least one Overpass interpreter URL"
-        raise ValueError(msg)
+        raise ValidationError(msg)
     return resolved
 
 

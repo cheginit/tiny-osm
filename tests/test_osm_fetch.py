@@ -16,11 +16,11 @@ _MIRROR_B = "https://overpass.example.org/api/interpreter"
 
 class TestQueryOsmByBbox:
     def test_invalid_bbox_left_ge_right_raises(self):
-        with pytest.raises(ValueError, match="left"):
+        with pytest.raises(tiny_osm.ValidationError, match="left"):
             tiny_osm.fetch(-97.70, 30.25, -97.75, 30.30, tiny_osm.OSMFilters.HIGHWAY)
 
     def test_invalid_bbox_bottom_ge_top_raises(self):
-        with pytest.raises(ValueError, match="bottom"):
+        with pytest.raises(tiny_osm.ValidationError, match="bottom"):
             tiny_osm.fetch(-97.75, 30.30, -97.70, 30.25, tiny_osm.OSMFilters.HIGHWAY)
 
     @pytest.mark.network
@@ -81,5 +81,5 @@ class TestServers:
         assert resolve_servers(_MIRROR_B) == [_MIRROR_B]
 
     def test_empty_servers_raises(self):
-        with pytest.raises(ValueError, match="at least one"):
+        with pytest.raises(tiny_osm.ValidationError, match="at least one"):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[])

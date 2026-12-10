@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__all__ = ["OverpassError"]
+__all__ = ["OverpassError", "ValidationError"]
 
 
 class OverpassError(RuntimeError):
@@ -10,3 +10,7 @@ class OverpassError(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("All Overpass mirrors failed.")
+
+
+class ValidationError(ValueError):
+    """Raised when an argument to :func:`tiny_osm.fetch` is invalid."""

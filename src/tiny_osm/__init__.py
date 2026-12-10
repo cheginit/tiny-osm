@@ -6,7 +6,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from tiny_osm import exceptions
 from tiny_osm._logging import configure_logger
-from tiny_osm.exceptions import OverpassError
+from tiny_osm.exceptions import OverpassError, ValidationError
 from tiny_osm.osm_fetch import OSMFilters, fetch
 
 try:
@@ -17,6 +17,7 @@ except PackageNotFoundError:
 __all__ = [
     "OSMFilters",
     "OverpassError",
+    "ValidationError",
     "__version__",
     "configure_logger",
     "exceptions",

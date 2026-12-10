@@ -156,6 +156,14 @@ and any other Overpass tag filter.
     `osm_fetch.py` holds the public `fetch()` and `OSMFilters`.
 - **Why:** Swapping the HTTP library, or a test mocking the wire, touches one file.
 
+### D-12: `ValidationError` for bad arguments
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** An invalid bounding box or an empty `servers` list raises
+    `tiny_osm.ValidationError`, a `ValueError` subclass, before any request goes out.
+- **Why:** Callers can tell their own mistake from a server failure (`OverpassError`),
+    and code that catches `ValueError` keeps working.
+
 ## Lessons
 
 ### L-01: An HTML error page aborted every fetch

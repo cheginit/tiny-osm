@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import tiny_osm
 from tiny_osm._query import (
     _bbox_area_m2,
     build_overpass_query,
@@ -17,11 +18,11 @@ class TestValidateBbox:
         validate_bbox(-97.75, 30.25, -97.70, 30.30)  # no exception
 
     def test_left_ge_right_raises(self):
-        with pytest.raises(ValueError, match="left"):
+        with pytest.raises(tiny_osm.ValidationError, match="left"):
             validate_bbox(-97.70, 30.25, -97.75, 30.30)
 
     def test_bottom_ge_top_raises(self):
-        with pytest.raises(ValueError, match="bottom"):
+        with pytest.raises(tiny_osm.ValidationError, match="bottom"):
             validate_bbox(-97.75, 30.30, -97.70, 30.25)
 
 
@@ -65,3 +66,7 @@ class TestBuildOverpassQuery:
         assert "relation" in q
         assert q.endswith("out geom;")
         assert ">;" not in q
+
+
+def test_validation_error_is_a_value_error():
+    assert issubclass(tiny_osm.ValidationError, ValueError)
