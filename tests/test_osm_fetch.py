@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from unittest.mock import MagicMock, patch
 
 import httpx2
@@ -9,6 +10,7 @@ import pytest
 
 import tiny_osm
 from tiny_osm.osm_fetch import (
+    _COOLDOWN_UNTIL,
     _bbox_area_m2,
     _build_overpass_query,
     _fetch_one_query,
@@ -267,3 +269,52 @@ class TestServers:
     def test_empty_servers_raises(self):
         with pytest.raises(ValueError, match="at least one"):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[])
+
+
+class TestRateLimitCooldown:
+    def _clients(self, hits: list[str]):
+        """Mirror A always answers 429, mirror B answers JSON; record every POST."""
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            hits.append(str(req.url))
+            if str(req.url) == _MIRROR:
+                return httpx2.Response(429)
+            return httpx2.Response(200, json={"elements": []})
+
+        clients = {
+            u: httpx2.Client(transport=httpx2.MockTransport(handler)) for u in (_MIRROR, _MIRROR_B)
+        }
+        return patch.dict("tiny_osm.osm_fetch._CLIENTS", clients)
+
+    def test_next_query_skips_mirror_that_answered_429(self):
+        hits: list[str] = []
+        with (
+            self._clients(hits),
+            patch.dict("tiny_osm.osm_fetch._COOLDOWN_UNTIL", clear=True),
+            patch("tiny_osm.osm_fetch.time.sleep") as mock_sleep,
+        ):
+            _fetch_one_query("q1", [_MIRROR, _MIRROR_B])
+            _fetch_one_query("q2", [_MIRROR, _MIRROR_B])
+        assert hits == [_MIRROR, _MIRROR_B, _MIRROR_B]
+        mock_sleep.assert_not_called()
+
+    def test_status_429_starts_cooldown(self):
+        client = httpx2.Client(transport=httpx2.MockTransport(lambda _req: httpx2.Response(429)))
+        with (
+            patch.dict("tiny_osm.osm_fetch._CLIENTS", {_MIRROR: client}),
+            patch.dict("tiny_osm.osm_fetch._COOLDOWN_UNTIL", clear=True),
+        ):
+            _overpass_pause(_MIRROR)
+            assert _COOLDOWN_UNTIL[_MIRROR] - time.monotonic() > 29
+
+    def test_waits_out_cooldown_when_only_mirror(self):
+        hits: list[str] = []
+        until = time.monotonic() + 30
+        with (
+            self._clients(hits),
+            patch.dict("tiny_osm.osm_fetch._COOLDOWN_UNTIL", {_MIRROR_B: until}, clear=True),
+            patch("tiny_osm.osm_fetch.time.sleep") as mock_sleep,
+        ):
+            assert _fetch_one_query("q", [_MIRROR_B]) == {"elements": []}
+        (waited,), _ = mock_sleep.call_args
+        assert 29 < waited <= 30

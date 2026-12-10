@@ -41,6 +41,7 @@ _CLIENT_TIMEOUT = _OVERPASS_SERVER_TIMEOUT + _OVERPASS_TRANSFER_BUFFER
 _REQUEST_ROUNDS = 3  # max rounds - each round tries every mirror once
 _TRANSPORT_BACKOFF = 1.0  # base seconds for transport-error backoff within a round
 _BUSY_BACKOFF = 55.0  # seconds to wait between rounds
+_RATE_LIMIT_COOLDOWN = 30.0  # Overpass operators ban IPs that query again sooner after a 429
 _USER_AGENT = "tiny-osm (https://github.com/cheginit/tiny-osm)"
 _HTTP_HEADERS = {
     "User-Agent": _USER_AGENT,
@@ -56,6 +57,7 @@ _MAX_QUERY_AREA_M2 = 50_000 * 50_000  # 2 500 km²
 # reused across ``fetch`` calls for the lifetime of the process.
 _TIMEOUT = httpx2.Timeout(_CLIENT_TIMEOUT)
 _CLIENTS: dict[str, httpx2.Client] = {}
+_COOLDOWN_UNTIL: dict[str, float] = {}  # mirror -> time.monotonic() when it may be queried
 
 
 def _client(mirror: str) -> httpx2.Client:
@@ -217,6 +219,12 @@ def _parse_status(text: str) -> tuple[str, float]:
     return ("poll", 0.0) if first == "Currently" else ("done", 0.0)
 
 
+def _cool_down_on_429(mirror: str, exc: httpx2.HTTPError) -> None:
+    """Hold *mirror* back for ``_RATE_LIMIT_COOLDOWN`` seconds if *exc* is a 429."""
+    if isinstance(exc, httpx2.HTTPStatusError) and exc.response.status_code == 429:
+        _COOLDOWN_UNTIL[mirror] = time.monotonic() + _RATE_LIMIT_COOLDOWN
+
+
 def _overpass_pause(mirror: str) -> None:
     """Block until an Overpass slot is available on *mirror*.
 
@@ -232,7 +240,8 @@ def _overpass_pause(mirror: str) -> None:
         try:
             resp = _client(mirror).get(status_url, timeout=10)
             resp.raise_for_status()
-        except httpx2.HTTPError:
+        except httpx2.HTTPError as exc:
+            _cool_down_on_429(mirror, exc)
             return  # unreachable - proceed anyway
 
         action, seconds = _parse_status(resp.text)
@@ -264,7 +273,7 @@ def _overpass_error_line(text: str) -> str:
     return text[:200].strip()
 
 
-def _fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:
+def _fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # noqa: C901
     """Send one query, rotating across mirrors and retrying on transient errors.
 
     Each "round" tries every mirror in *servers* once.  On a
@@ -278,7 +287,8 @@ def _fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:
     """
     last_exc: Exception | None = None
     for round_idx in range(_REQUEST_ROUNDS):
-        for mirror in servers:
+        # Mirrors cooling down after a 429 go last, soonest-available first.
+        for mirror in sorted(servers, key=lambda m: _COOLDOWN_UNTIL.get(m, 0.0)):
             # On retry rounds, check /status first: by now the rate-limit
             # window has likely reset and /status reflects real availability.
             # On the first round we skip the check - /status only tracks
@@ -286,6 +296,10 @@ def _fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:
             # "proceed" while the server is still too busy to respond (504).
             if round_idx > 0:
                 _overpass_pause(mirror)
+            wait = _COOLDOWN_UNTIL.get(mirror, 0.0) - time.monotonic()
+            if wait > 0:
+                logger.info(f"{mirror!r} answered 429; waiting {wait:.0f}s before querying it…")
+                time.sleep(wait)
             try:
                 resp = _client(mirror).post(mirror, data={"data": query})
                 resp.raise_for_status()
@@ -293,6 +307,7 @@ def _fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:
                 last_exc = exc
                 if not _is_retryable(exc):
                     raise
+                _cool_down_on_429(mirror, exc)
                 logger.info(f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…")
             except httpx2.TransportError as exc:
                 last_exc = exc
