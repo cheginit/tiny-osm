@@ -171,9 +171,9 @@ and any other Overpass tag filter.
 
 - **Status:** accepted, 2026-12-10.
 - **Decision:** A 200 whose JSON has an `error` key, or a `remark` that starts with
-    `runtime error`, counts as a failure of that mirror under D-06: the error is logged
-    and the next mirror tried, and its elements are dropped. Any other `remark` passes
-    through with the answer.
+    `runtime error`, or is not an object with an `elements` list, counts as a failure of
+    that mirror under D-06: the error is logged and the next mirror tried, and its
+    elements are dropped. Any other `remark` passes through with the answer.
 - **Why:** A timed-out query on ovp.dresel.systems came back on 2026-12-10 as HTTP 200
     with `"elements": []` and
     `"remark": "runtime error: Query timed out in \"query\" at line 1 after 2 seconds."`,

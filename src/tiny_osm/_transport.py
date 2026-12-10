@@ -197,12 +197,17 @@ def _json_error(data: Any) -> str | None:
     """Return the error an Overpass JSON answer reports, or ``None`` for a complete answer.
 
     A timed-out or out-of-memory query comes back as HTTP 200 with the elements found so
-    far and a ``runtime error`` remark; a banned client gets ``{"error": ...}``.
+    far and a ``runtime error`` remark; a banned client gets ``{"error": ...}``. Any
+    answer that is not an object with an ``elements`` list is an error too.
     """
+    if not isinstance(data, dict):
+        return f"answer is a JSON {type(data).__name__}, not an object"
     if "error" in data:
         return str(data["error"])
     remark = str(data.get("remark", ""))
-    return remark if remark.startswith("runtime error") else None
+    if remark.startswith("runtime error"):
+        return remark
+    return None if isinstance(data.get("elements"), list) else "answer has no elements list"
 
 
 def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # noqa: C901
