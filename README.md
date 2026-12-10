@@ -106,8 +106,11 @@ export TINY_OSM_SERVERS="https://maps.mail.ru/osm/tools/overpass/api/interpreter
 
 ## Contributing
 
-Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+Contributions are welcome! See the
+[contributing guide](https://github.com/cheginit/tiny-osm/blob/main/AGENTS.md) for
+details.
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+MIT License. See [LICENSE](https://github.com/cheginit/tiny-osm/blob/main/LICENSE) for
+details.
