@@ -41,6 +41,15 @@ def subdivide_bbox(
 
 def validate_bbox(left: float, bottom: float, right: float, top: float) -> None:
     """Validate that the bbox is a well-formed WGS84 bounding box."""
+    if not all(math.isfinite(v) for v in (left, bottom, right, top)):
+        msg = f"bbox values must be finite, got {(left, bottom, right, top)}"
+        raise ValidationError(msg)
+    if not -180 <= left <= 180 or not -180 <= right <= 180:
+        msg = f"left and right must be longitudes in [-180, 180], got {left} and {right}"
+        raise ValidationError(msg)
+    if not -90 <= bottom <= 90 or not -90 <= top <= 90:
+        msg = f"bottom and top must be latitudes in [-90, 90], got {bottom} and {top}"
+        raise ValidationError(msg)
     if left >= right:
         msg = f"left ({left}) must be less than right ({right})"
         raise ValidationError(msg)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 import tiny_osm
@@ -20,6 +22,22 @@ class TestValidateBbox:
     def test_left_ge_right_raises(self):
         with pytest.raises(tiny_osm.ValidationError, match="left"):
             validate_bbox(-97.70, 30.25, -97.75, 30.30)
+
+    @pytest.mark.parametrize(
+        ("bbox", "match"),
+        [
+            ((math.nan, 30.25, -97.70, 30.30), "finite"),
+            ((-97.75, 30.25, math.inf, 30.30), "finite"),
+            ((30.25, -97.75, 30.30, -97.70), "latitude"),  # lat and lon swapped
+            ((500_000.0, 3_300_000.0, 505_000.0, 3_305_000.0), "longitude"),  # UTM meters
+        ],
+    )
+    def test_bbox_outside_wgs84_raises(self, bbox, match):
+        with pytest.raises(tiny_osm.ValidationError, match=match):
+            validate_bbox(*bbox)
+
+    def test_whole_world_passes(self):
+        validate_bbox(-180.0, -90.0, 180.0, 90.0)
 
     def test_bottom_ge_top_raises(self):
         with pytest.raises(tiny_osm.ValidationError, match="bottom"):
