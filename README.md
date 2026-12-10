@@ -6,7 +6,7 @@
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/cheginit/tiny-osm/HEAD?labpath=docs%2Fexamples)
 
 [![codecov](https://codecov.io/gh/cheginit/tiny-osm/graph/badge.svg?token=U2638J9WKM)](https://codecov.io/gh/cheginit/tiny-osm)
-[![CI](https://github.com/cheginit/tiny-osm/actions/workflows/test.yml/badge.svg)](https://github.com/cheginit/tiny-osm/actions/workflows/test.yml)
+[![CI](https://github.com/cheginit/tiny-osm/actions/workflows/ci.yml/badge.svg)](https://github.com/cheginit/tiny-osm/actions/workflows/ci.yml)
 [![Documentation](https://github.com/cheginit/tiny-osm/actions/workflows/docs.yml/badge.svg)](https://github.com/cheginit/tiny-osm/actions/workflows/docs.yml)
 [![Downloads](https://static.pepy.tech/badge/tiny-osm)](https://pepy.tech/project/tiny-osm)
 
