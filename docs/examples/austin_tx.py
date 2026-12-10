@@ -7,7 +7,7 @@
 #       extension: .py
 #       format_name: percent
 #       format_version: '1.3'
-#       jupytext_version: 1.19.1
+#       jupytext_version: 1.19.8
 #   kernelspec:
 #     display_name: dev
 #     language: python
@@ -86,7 +86,7 @@ water_bodies = gpd.GeoDataFrame.from_features(water_bodies_fc, crs=4326)
 # | `service` | Driveways, parking aisles, alleys |
 
 # %%
-ROAD_TYPES = {
+ROAD_TYPES = [
     "motorway",
     "trunk",
     "primary",
@@ -97,11 +97,11 @@ ROAD_TYPES = {
     "primary_link",
     "secondary_link",
     "tertiary_link",
-}
-RESIDENTIAL = {"residential", "living_street", "unclassified", "road"}
-PEDESTRIAN = {"footway", "path", "steps", "pedestrian", "corridor", "track"}
-CYCLING = {"cycleway"}
-SERVICE = {"service"}
+]
+RESIDENTIAL = ["residential", "living_street", "unclassified", "road"]
+PEDESTRIAN = ["footway", "path", "steps", "pedestrian", "corridor", "track"]
+CYCLING = ["cycleway"]
+SERVICE = ["service"]
 
 hw = streets["highway"]
 roads_gdf = streets[hw.isin(ROAD_TYPES)]
@@ -118,15 +118,14 @@ service_gdf = streets[hw.isin(SERVICE)]
 fig, ax = plt.subplots(figsize=(11, 11), facecolor="#1a1a2e")
 ax.set_facecolor("#1a1a2e")
 
-kw = {"ax": ax}
-service_gdf.plot(color="#3a3a5c", linewidth=0.5, **kw)
-residential_gdf.plot(color="#4a6fa5", linewidth=0.8, **kw)
-pedestrian_gdf.plot(color="#e8a838", linewidth=0.7, alpha=0.85, **kw)
-cycling_gdf.plot(color="#5dd35d", linewidth=1.2, **kw)
-roads_gdf.plot(color="#f0f0f0", linewidth=1.6, **kw)
-rivers.plot(color="#4fc3f7", linewidth=1.4, **kw)
+service_gdf.plot(color="#3a3a5c", linewidth=0.5, ax=ax)
+residential_gdf.plot(color="#4a6fa5", linewidth=0.8, ax=ax)
+pedestrian_gdf.plot(color="#e8a838", linewidth=0.7, alpha=0.85, ax=ax)
+cycling_gdf.plot(color="#5dd35d", linewidth=1.2, ax=ax)
+roads_gdf.plot(color="#f0f0f0", linewidth=1.6, ax=ax)
+rivers.plot(color="#4fc3f7", linewidth=1.4, ax=ax)
 if not water_bodies.empty:
-    water_bodies.plot(color="#1565c0", alpha=0.55, **kw)
+    water_bodies.plot(color="#1565c0", alpha=0.55, ax=ax)
 
 legend_handles = [
     mpatches.Patch(color="#f0f0f0", label="Major roads"),
@@ -164,9 +163,9 @@ if "name" not in rivers.columns:
 # Waterways come back as a mix of LineStrings (rivers/streams) and Polygons
 # (riverbanks, docks).  Restrict to linear features for the stream/river plots.
 line_mask = rivers.geometry.geom_type == "LineString"
-rivers_lines = rivers[line_mask]
-rivers_only = rivers_lines[rivers_lines["waterway"] == "river"]
-streams = rivers_lines[rivers_lines["waterway"].isin(["stream", "canal", "drain"])]
+rivers_lines = rivers.loc[line_mask]
+rivers_only = rivers_lines.loc[rivers_lines["waterway"] == "river"]
+streams = rivers_lines.loc[rivers_lines["waterway"].isin(["stream", "canal", "drain"])]
 
 fig, ax = plt.subplots(figsize=(11, 9), facecolor="#0d1b2a")
 ax.set_facecolor("#0d1b2a")
@@ -178,12 +177,12 @@ if not water_bodies.empty:
     water_bodies.plot(color="#1565c0", alpha=0.6, ax=ax, edgecolor="#4fc3f7", linewidth=0.5)
 
 # Label named rivers at the midpoint of each way
-for _, row in rivers_only[rivers_only["name"].notna()].iterrows():
+for _, row in rivers_only.loc[rivers_only["name"].notna()].iterrows():
     mid = row.geometry.interpolate(0.5, normalized=True)
     ax.text(
         mid.x,
         mid.y,
-        row["name"],
+        str(row["name"]),
         fontsize=7,
         color="#b3e5fc",
         ha="center",
