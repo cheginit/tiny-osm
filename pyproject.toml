@@ -81,6 +81,7 @@ version.source = "vcs"
 dev = { features = [ "dev", "py314" ] }
 test311 = { features = [ "test", "py311" ] }
 test314 = { features = [ "test", "py314" ] }
+test315 = { features = [ "test", "py315" ] }
 typecheck = { features = [ "typecheck", "py314" ] }
 lint = { features = [ "lint", "py314" ], no-default-feature = true }
 docs = { features = [ "docs", "py314" ] }
@@ -120,6 +121,10 @@ proj = "*"
 python = "~=3.14.0"
 proj = "*"
 
+[tool.pixi.feature.py315.dependencies]
+python = "~=3.15.0"
+proj = "*"
+
 [tool.pixi.feature.test.tasks]
 test = "pytest -m 'not network'"
 # tests that make requests to external services
@@ -147,7 +152,7 @@ release = { cmd = "git tag -a {{ version }} -m {{ version }} && git push && git 
 
 [tool.pixi.workspace]
 channels = [ "conda-forge" ]
-platforms = [ "linux-64", "osx-64", "osx-arm64", "win-64" ]
+platforms = [ "linux-64", { platform = "osx-arm64", macos = "14.0" }, "win-64" ]
 
 [tool.ruff]
 target-version = "py311"
