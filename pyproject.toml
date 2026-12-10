@@ -32,7 +32,14 @@ dynamic = [
 dependencies = [
   "httpx2",
 ]
-optional-dependencies.dev = [
+urls.Changelog = "https://github.com/cheginit/tiny-osm/blob/main/CHANGELOG.md"
+urls.CI = "https://github.com/cheginit/tiny-osm/actions"
+urls.Documentation = "https://cheginit.github.io/tiny-osm"
+urls.Homepage = "https://cheginit.github.io/tiny-osm"
+urls.Issues = "https://github.com/cheginit/tiny-osm/issues"
+
+[dependency-groups]
+dev = [
   "geopandas>=1",
   "git-cliff",
   "ipykernel",
@@ -40,11 +47,19 @@ optional-dependencies.dev = [
   "jupytext",
   "matplotlib",
   "nbconvert",
+  # The optional fast JSON decoder that osm_fetch picks up when installed.
   "orjson",
   "pyproj",
-  "pytest",
+  { include-group = "test" },
+  { include-group = "typecheck" },
 ]
-optional-dependencies.docs = [
+test = [
+  "coverage[toml]",
+  "pytest",
+  "pytest-cov",
+  "pytest-sugar",
+]
+docs = [
   "jupytext",
   "mike>=2",
   "mkdocs>=1.6",
@@ -53,23 +68,20 @@ optional-dependencies.docs = [
   "mkdocstrings[python]>=0.27",
   "ruff",
 ]
-optional-dependencies.lint = [
+lint = [
   "codespell",
   "pre-commit",
+  "pysentry-rs",
+  # pysentry resolves transitive dependencies through uv; without it, it audits only the
+  # direct dependencies' lower bounds.
+  "uv",
 ]
-optional-dependencies.test = [
-  "coverage[toml]",
-  "pytest-cov",
-  "pytest-sugar",
-]
-optional-dependencies.typecheck = [
+typecheck = [
+  # What docs/examples/*.py imports, so pyright can check it.
+  "geopandas",
+  "matplotlib",
   "pyright",
 ]
-urls.Changelog = "https://github.com/cheginit/tiny-osm/blob/main/CHANGELOG.md"
-urls.CI = "https://github.com/cheginit/tiny-osm/actions"
-urls.Documentation = "https://cheginit.github.io/tiny-osm"
-urls.Homepage = "https://cheginit.github.io/tiny-osm"
-urls.Issues = "https://github.com/cheginit/tiny-osm/issues"
 
 [tool.hatch]
 version.source = "vcs"
@@ -85,9 +97,10 @@ platforms = [ { subdir = "linux-64", glibc = "2.39" }, { subdir = "osx-arm64", m
 tiny_osm = { path = ".", editable = true }
 
 [tool.pixi.tasks]
-# Usage: pixi r release v0.1.0
-release = { cmd = "git tag -a {{ version }} -m {{ version }} && git push && git push --tags", args = [
+# Tags only a commit already on origin/main. An optional notes file becomes the tag message.
+release = { cmd = "git fetch origin main && git merge-base --is-ancestor HEAD origin/main && git tag -a {{ version }} {% if notes %}-F {{ notes }}{% else %}-m {{ version }}{% endif %} && git push origin refs/tags/{{ version }}", args = [
   { arg = "version" },
+  { arg = "notes", default = "" },
 ] }
 
 [tool.pixi.feature.dev.tasks]
@@ -113,28 +126,22 @@ docs-deploy = "mike deploy --push --title latest latest"
 docs-release = "mike deploy --push --update-aliases $(git describe --tags --abbrev=0) stable"
 
 [tool.pixi.feature.lint.tasks]
-lint = "pre-commit run --all-files"
+lint = "pre-commit run --all-files && python scripts/lint_untracked.py && python scripts/lock_sdists.py"
+# Resolves the runtime dependencies from PyPI, as a new install would, and checks them.
+audit = "pysentry-rs . --fail-on low --requirements-files scripts/audit-requirements.txt"
 pcupdate = "pre-commit autoupdate"
 spell = "codespell -w"
 
 [tool.pixi.feature.py312.dependencies]
 python = "~=3.12.0"
-proj = "*"
 
 [tool.pixi.feature.py315.dependencies]
 python = "~=3.15.0"
-proj = "*"
 
 [tool.pixi.feature.test.tasks]
-test = "pytest -m 'not network'"
-# tests that make requests to external services
-# should be marked with `@pytest.mark.network`
-# and run separately to avoid flaky CI.
-# In the test workflow, the network tests are run
-# only on ubuntu-latest and Python 3.15 and after
-# all other tests have passed, to minimize unnecessary runs.
+test = "pytest"
 test-network = "pytest -m network"
-test-all = "pytest"
+test-all = "pytest -m ''"
 report = { cmd = [ "coverage", "report" ], depends-on = [ "test-all" ] }
 html = { cmd = [ "coverage", "html" ], depends-on = [ "report" ] }
 
@@ -146,7 +153,8 @@ dev = { features = [ "dev", "py315" ] }
 test312 = { features = [ "test", "py312" ] }
 test315 = { features = [ "test", "py315" ] }
 typecheck = { features = [ "typecheck", "py315" ] }
-lint = { features = [ "lint", "py315" ], no-default-feature = true }
+# The audit resolves for this Python, so lint stays on the floor.
+lint = { features = [ "lint", "py312" ], no-default-feature = true }
 docs = { features = [ "docs", "py315" ] }
 
 [tool.ruff]
@@ -184,6 +192,7 @@ lint.per-file-ignores."docs/examples/*.{py,ipynb}" = [
   # we have commented-out code in notebook headers
   "ERA001",
 ]
+lint.per-file-ignores."scripts/*.py" = [ "INP001" ]
 lint.per-file-ignores."tests/*.py" = [
   "B015",    # pointless comparison in tests aren't pointless
   "B017",    # pytest.raises(Exception) is fine
@@ -217,16 +226,29 @@ lint.isort.required-imports = [ "from __future__ import annotations" ]
 [tool.codespell]
 skip = "__pycache__,_build,.mypy_cache,.git,./htmlcov,.pixi,pixi.lock,**.ipynb"
 
+[tool.vulture]
+paths = [ "src", "tests" ]
+ignore_names = [
+  # pytest naming conventions.
+  "test_*",
+]
+ignore_decorators = [
+  "@property",
+  # pytest wires fixtures and parametrize arguments at collection time.
+  "@pytest.fixture",
+  "@pytest.mark.*",
+]
+# Pre-commit runs `vulture`; 80% keeps it to unused imports, arguments, and dead code.
+min_confidence = 80
+
 [tool.pyproject-fmt]
 expand_tables = [ "tool.git-cliff", "tool.pixi" ]
 
 [tool.pyright]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
-include = [ "src" ]
+include = [ "docs/examples", "src" ]
 ignore = [
-  "docs/examples/*.ipynb",
-  "docs/examples/*.py",
   "tests/*.py",
 ]
 # Third-party libs in scientific Python often lack complete stubs
@@ -251,6 +273,9 @@ ini_options.addopts = [
   "--junitxml=junit.xml",
   "--durations=5",
   "--basetemp=.pytest_tmp",
+  # Network tests run only through test-network and test-all, whose -m overrides this.
+  "-m",
+  "not network",
 ]
 ini_options.markers = [
   "network: tests that make requests to external services",
@@ -270,6 +295,8 @@ report.omit = [
 report.exclude_lines = [
   "if sys.platform",
   "if TYPE_CHECKING:",
+  # Listing exclude_lines drops coverage's default pragma, so restate it.
+  "pragma: no cover",
 ]
 report.ignore_errors = true
 
