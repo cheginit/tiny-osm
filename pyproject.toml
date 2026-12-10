@@ -165,6 +165,7 @@ lint.ignore = [
   "ANN",     # pyright is better at this
   "ARG",     # unused arguments are normal when implementing interfaces
   "COM",     # ruff format takes care of our commas
+  "CPY001",  # the LICENSE file carries the copyright notice
   "D",       # we prefer our own docstring style
   "E501",    # leave line-length enforcement to ruff format
   "FBT",     # we don't hate bool args around here
