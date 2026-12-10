@@ -59,6 +59,9 @@ class TestIsArea:
 
 
 class TestIsClosed:
+    def test_fewer_than_three_distinct_points_is_not_a_ring(self):
+        assert not _is_closed([[0, 0], [1, 0], [1, 0], [0, 0]])
+
     def test_closed_square(self):
         assert _is_closed([[0, 0], [1, 0], [1, 1], [0, 0]])
 
@@ -181,7 +184,7 @@ class TestAssembleRings:
         a = [[0, 0], [1, 0], [1, 1]]
         b_reversed = [[0, 0], [0, 1], [1, 1]]  # needs reversal to chain onto a
         rings = _assemble_rings([a, b_reversed])
-        assert len(rings) == 1
+        assert rings == [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]
 
     def test_four_fragments_close_square(self):
         a = [[0, 0], [1, 0]]
@@ -189,7 +192,42 @@ class TestAssembleRings:
         c = [[1, 1], [0, 1]]
         d = [[0, 1], [0, 0]]
         rings = _assemble_rings([a, b, c, d])
-        assert len(rings) == 1
+        assert rings == [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]
+
+    def test_fragments_listed_out_of_order_close(self):
+        a = [[1, 0], [1, 1], [0, 1]]
+        b = [[0, 0], [1, 0]]  # touches a's head
+        c = [[0, 1], [0, 0]]
+        rings = _assemble_rings([a, b, c])
+        assert rings == [[[1, 0], [1, 1], [0, 1], [0, 0], [1, 0]]]
+
+    def test_rings_sharing_a_vertex_stay_separate(self):
+        # Two squares touching at (0, 0), their halves interleaved in member order.
+        a = [[0, 0], [1, 0], [1, 1]]
+        c = [[0, 0], [-1, 0], [-1, -1]]
+        b = [[1, 1], [0, 1], [0, 0]]
+        d = [[-1, -1], [0, -1], [0, 0]]
+        rings = _assemble_rings([a, c, b, d])
+        assert sorted(rings) == [
+            [[0, 0], [-1, 0], [-1, -1], [0, -1], [0, 0]],
+            [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
+        ]
+
+    def test_chain_through_a_shared_vertex_is_split(self):
+        # The chain reaches (0, 0) with no way that closes it there, wanders into the
+        # second square first, and comes back: the figure-8 splits into two rings.
+        p = [[1, 1], [0, 1], [0, 0]]
+        r = [[0, 0], [-1, 0], [-1, -1]]
+        s = [[-1, -1], [0, -1], [0, 0]]
+        q1 = [[0, 0], [1, 0]]
+        q2 = [[1, 0], [1, 1]]
+        rings = _assemble_rings([p, r, s, q1, q2])
+        assert len(rings) == 2
+        assert all(len(ring) == 5 and ring[0] == ring[-1] for ring in rings)
+        assert all(len({tuple(pt) for pt in ring}) == 4 for ring in rings)
+
+    def test_back_and_forth_fragments_make_no_ring(self):
+        assert _assemble_rings([[[0, 0], [1, 0]], [[1, 0], [0, 0]]]) == []
 
     def test_dangling_fragment_is_dropped(self):
         # Single unclosable segment produces no ring

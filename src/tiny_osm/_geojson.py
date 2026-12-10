@@ -102,7 +102,7 @@ def _coords_from_geometry(geom: list[dict[str, float]]) -> list[list[float]]:
 
 def _is_closed(coords: list[list[float]]) -> bool:
     """A ring needs at least 4 points (3 unique + closure) and equal endpoints."""
-    return len(coords) >= 4 and coords[0] == coords[-1]
+    return len(coords) >= 4 and coords[0] == coords[-1] and len({(x, y) for x, y in coords}) >= 3
 
 
 def _make_feature(
@@ -174,14 +174,45 @@ def _way_to_feature(way: dict[str, Any]) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 
 
-def _assemble_rings(ways: list[list[list[float]]]) -> list[list[list[float]]]:  # noqa: C901
+def _next_way(remaining: list[list[list[float]]], chain: list[list[float]]) -> int | None:
+    """Index of the way to join to *chain*: one that closes it, else one at its tail, else its head."""
+    head, tail = chain[0], chain[-1]
+    at_tail = [i for i, way in enumerate(remaining) if tail in (way[0], way[-1])]
+    for i in at_tail:
+        way = remaining[i]
+        if (way[-1] if way[0] == tail else way[0]) == head:
+            return i
+    if at_tail:
+        return at_tail[0]
+    return next((i for i, way in enumerate(remaining) if head in (way[0], way[-1])), None)
+
+
+def _split_at_repeats(ring: list[list[float]]) -> list[list[list[float]]]:
+    """Split a closed chain that passes through a vertex twice into simple rings."""
+    loops: list[list[list[float]]] = []
+    stack: list[list[float]] = []
+    position: dict[tuple[float, float], int] = {}
+    for point in ring:
+        key = (point[0], point[1])
+        if key in position:
+            start = position[key]
+            loops.append([*stack[start:], point])
+            for x, y in stack[start + 1 :]:
+                del position[x, y]
+            del stack[start + 1 :]
+        else:
+            position[key] = len(stack)
+            stack.append(point)
+    return loops
+
+
+def _assemble_rings(ways: list[list[list[float]]]) -> list[list[list[float]]]:
     """Stitch a list of way coordinate sequences into closed rings.
 
-    Ways that arrive already closed pass through unchanged.  Open ways are
-    joined pairwise by shared endpoints - each iteration looks for a
-    remaining way whose first or last point matches the current chain's
-    first or last point, and extends (reversing if needed).  Fragments
-    that cannot be closed are logged and dropped.
+    Ways that arrive already closed pass through unchanged.  Open ways are joined by
+    shared endpoints, preferring a way that closes the chain, then one at its tail, so
+    rings that touch at a vertex stay apart.  A chain that still passes through a vertex
+    twice is split there.  Fragments that cannot be closed are logged and dropped.
     """
     closed: list[list[list[float]]] = []
     remaining: list[list[list[float]]] = []
@@ -192,25 +223,18 @@ def _assemble_rings(ways: list[list[list[float]]]) -> list[list[list[float]]]:  
 
     while remaining:
         chain = list(remaining.pop(0))
-        extended = True
-        while extended and not _is_closed(chain):
-            extended = False
-            for i, way in enumerate(remaining):
-                if way[0] == chain[-1]:
-                    chain.extend(way[1:])
-                elif way[-1] == chain[-1]:
-                    chain.extend(reversed(way[:-1]))
-                elif way[-1] == chain[0]:
-                    chain = list(way) + chain[1:]
-                elif way[0] == chain[0]:
-                    chain = list(reversed(way)) + chain[1:]
-                else:
-                    continue
-                remaining.pop(i)
-                extended = True
-                break
-        if _is_closed(chain):
-            closed.append(chain)
+        while chain[0] != chain[-1] and (i := _next_way(remaining, chain)) is not None:
+            way = remaining.pop(i)
+            if way[0] == chain[-1]:
+                chain.extend(way[1:])
+            elif way[-1] == chain[-1]:
+                chain.extend(reversed(way[:-1]))
+            elif way[-1] == chain[0]:
+                chain = list(way) + chain[1:]
+            else:
+                chain = list(reversed(way)) + chain[1:]
+        if chain[0] == chain[-1]:
+            closed.extend(ring for ring in _split_at_repeats(chain) if _is_closed(ring))
         else:
             logger.debug(f"multipolygon fragment with {len(chain)} points could not close")
     return closed
