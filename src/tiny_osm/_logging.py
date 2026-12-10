@@ -110,7 +110,8 @@ def configure_logger(  # noqa: C901
     file_mode : {'a', 'w'}, optional
         Append or overwrite the log file. Defaults to ``'a'``.
     file_only : bool, optional
-        If ``True``, disable console logging. Requires ``file`` to be set.
+        If ``True``, disable console logging. Requires ``file`` to be set. A later call
+        without it turns console logging back on.
     """
     global _file_handler  # noqa: PLW0603
 
@@ -138,7 +139,7 @@ def configure_logger(  # noqa: C901
             msg = f"Invalid file_mode: {file_mode!r}. Must be 'a' or 'w'."
             raise ValueError(msg)
 
-        _file_handler = logging.FileHandler(filepath, mode=file_mode)
+        _file_handler = logging.FileHandler(filepath, mode=file_mode, encoding="utf-8")
         _file_handler.setLevel(file_level_int)
         _file_handler.setFormatter(
             logging.Formatter(
@@ -158,3 +159,7 @@ def configure_logger(  # noqa: C901
         logger.removeHandler(_file_handler)
         _file_handler.close()
         _file_handler = None
+
+    console_off = file is not None and file_only
+    if not console_off and _console_handler is not None and _console_handler not in logger.handlers:
+        logger.addHandler(_console_handler)

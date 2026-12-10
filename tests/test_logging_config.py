@@ -167,6 +167,24 @@ class TestConfigureLogger:
         configure_logger(file=log_file, file_only=True)
         assert mod._console_handler not in logger.handlers
 
+    def test_console_returns_after_file_only(self, tmp_path):
+        import tiny_osm._logging as mod
+
+        configure_logger(file=tmp_path / "test.log", file_only=True)
+        configure_logger(verbose=True)
+        assert mod._console_handler in logger.handlers
+
+    def test_log_file_is_utf8(self, tmp_path, monkeypatch):
+        import io
+
+        import tiny_osm._logging as mod
+
+        # A Windows locale: an unspecified encoding resolves to cp1252.
+        monkeypatch.setattr(io, "text_encoding", lambda enc, *_: enc or "cp1252")
+        configure_logger(file=tmp_path / "test.log")
+        assert mod._file_handler is not None
+        assert mod._file_handler.encoding == "utf-8"
+
     def test_disable_file_logging(self, tmp_path):
         log_file = tmp_path / "test.log"
         configure_logger(file=log_file)
