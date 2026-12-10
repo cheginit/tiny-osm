@@ -79,7 +79,7 @@ build.targets.wheel.packages = [
 
 [tool.pixi.workspace]
 channels = [ "conda-forge" ]
-platforms = [ "linux-64", { subdir = "osx-arm64", macos = "14.0" }, "win-64" ]
+platforms = [ { subdir = "linux-64", glibc = "2.39" }, { subdir = "osx-arm64", macos = "14.0" }, "win-64" ]
 
 [tool.pixi.pypi-dependencies]
 tiny_osm = { path = ".", editable = true }
@@ -121,10 +121,6 @@ spell = "codespell -w"
 python = "~=3.12.0"
 proj = "*"
 
-[tool.pixi.feature.py314.dependencies]
-python = "~=3.14.0"
-proj = "*"
-
 [tool.pixi.feature.py315.dependencies]
 python = "~=3.15.0"
 proj = "*"
@@ -135,7 +131,7 @@ test = "pytest -m 'not network'"
 # should be marked with `@pytest.mark.network`
 # and run separately to avoid flaky CI.
 # In the test workflow, the network tests are run
-# only on ubuntu-latest and Python 3.14 and after
+# only on ubuntu-latest and Python 3.15 and after
 # all other tests have passed, to minimize unnecessary runs.
 test-network = "pytest -m network"
 test-all = "pytest"
@@ -146,13 +142,12 @@ html = { cmd = [ "coverage", "html" ], depends-on = [ "report" ] }
 typecheck = "pyright"
 
 [tool.pixi.environments]
-dev = { features = [ "dev", "py314" ] }
+dev = { features = [ "dev", "py315" ] }
 test312 = { features = [ "test", "py312" ] }
-test314 = { features = [ "test", "py314" ] }
 test315 = { features = [ "test", "py315" ] }
-typecheck = { features = [ "typecheck", "py314" ] }
-lint = { features = [ "lint", "py314" ], no-default-feature = true }
-docs = { features = [ "docs", "py314" ] }
+typecheck = { features = [ "typecheck", "py315" ] }
+lint = { features = [ "lint", "py315" ], no-default-feature = true }
+docs = { features = [ "docs", "py315" ] }
 
 [tool.ruff]
 target-version = "py312"
