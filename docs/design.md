@@ -147,6 +147,15 @@ and any other Overpass tag filter.
     toolchain the user may lack.
 - **Limits:** The environments do not install on Ubuntu 22.04, RHEL 9, or Intel Macs.
 
+### D-11: One module owns HTTP
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** `src/tiny_osm/_transport.py` is the only module that imports `httpx2`.
+    It holds the mirror list, the pooled clients, failover, backoff, and the cooldown
+    (D-05 to D-08). `_query.py` holds the bounding-box tiling and query building, and
+    `osm_fetch.py` holds the public `fetch()` and `OSMFilters`.
+- **Why:** Swapping the HTTP library, or a test mocking the wire, touches one file.
+
 ## Lessons
 
 ### L-01: An HTML error page aborted every fetch

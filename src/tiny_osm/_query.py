@@ -1,0 +1,62 @@
+"""Bounding-box tiling and Overpass QL query building."""
+
+from __future__ import annotations
+
+import math
+
+OVERPASS_SERVER_TIMEOUT = 180  # seconds the server spends executing the query
+_MAX_QUERY_AREA_M2 = 50_000 * 50_000  # 2 500 km²
+
+
+def _bbox_area_m2(left: float, bottom: float, right: float, top: float) -> float:
+    """Approximate bounding box area via an equirectangular projection."""
+    lat_m = (top - bottom) * 111_320.0
+    lon_m = (right - left) * 111_320.0 * math.cos(math.radians((bottom + top) / 2))
+    return abs(lat_m * lon_m)
+
+
+def subdivide_bbox(
+    left: float, bottom: float, right: float, top: float
+) -> list[tuple[float, float, float, float]]:
+    """Split bbox into an nxn grid if it exceeds _MAX_QUERY_AREA_M2."""
+    area = _bbox_area_m2(left, bottom, right, top)
+    if area <= _MAX_QUERY_AREA_M2:
+        return [(left, bottom, right, top)]
+    n = math.ceil(math.sqrt(area / _MAX_QUERY_AREA_M2))
+    lon_step = (right - left) / n
+    lat_step = (top - bottom) / n
+    return [
+        (
+            left + i * lon_step,
+            bottom + j * lat_step,
+            left + (i + 1) * lon_step,
+            bottom + (j + 1) * lat_step,
+        )
+        for i in range(n)
+        for j in range(n)
+    ]
+
+
+def validate_bbox(left: float, bottom: float, right: float, top: float) -> None:
+    """Validate that the bbox is a well-formed WGS84 bounding box."""
+    if left >= right:
+        msg = f"left ({left}) must be less than right ({right})"
+        raise ValueError(msg)
+    if bottom >= top:
+        msg = f"bottom ({bottom}) must be less than top ({top})"
+        raise ValueError(msg)
+
+
+def build_overpass_query(
+    left: float,
+    bottom: float,
+    right: float,
+    top: float,
+    osm_filter: str,
+) -> str:
+    bbox_str = f"{bottom},{left},{top},{right}"
+    settings = f"[out:json][timeout:{OVERPASS_SERVER_TIMEOUT}]"
+    # Query both ways and relations so that polygon features (e.g.
+    # multipolygon water bodies) are captured alongside linear ones.
+    # `out geom;` embeds coordinates inline — no node-recursion needed.
+    return f"{settings};(way{osm_filter}({bbox_str});relation{osm_filter}({bbox_str}););out geom;"

@@ -33,6 +33,7 @@ One-line summaries of the decisions any code change can break. The IDs point int
 `docs/design.md`.
 
 - `httpx2` is the one runtime dependency; `orjson` is used when installed (D-01).
+- `src/tiny_osm/_transport.py` is the only module that imports `httpx2` (D-11).
 - The API is blocking, and requests go out one at a time (D-02).
 - `fetch()` returns a GeoJSON `FeatureCollection` dict, with no geometry library on the
     import path (D-03).

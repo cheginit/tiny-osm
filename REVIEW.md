@@ -13,7 +13,7 @@ the `docs/design.md` entries the change touches.
     caller as a valid empty or partial `FeatureCollection`, or the tile merge drops or
     duplicates a feature (D-04, D-06, L-01, Q-01).
 1. **A boundary breaks.** `httpx2` imported outside `_transport.py`, a geometry library
-    on the import path, or a request at import time (D-01, D-03).
+    on the import path, or a request at import time (D-03, D-11).
 1. **The public surface moves silently.** A public name removed or renamed without a
     release that first raises a `DeprecationWarning`.
 1. **A claim outruns its test.** A docstring or design-record sentence states behavior
