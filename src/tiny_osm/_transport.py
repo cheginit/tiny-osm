@@ -187,12 +187,25 @@ def _overpass_error_line(text: str) -> str:
     return text[:200].strip()
 
 
+def _json_error(data: Any) -> str | None:
+    """Return the error an Overpass JSON answer reports, or ``None`` for a complete answer.
+
+    A timed-out or out-of-memory query comes back as HTTP 200 with the elements found so
+    far and a ``runtime error`` remark; a banned client gets ``{"error": ...}``.
+    """
+    if "error" in data:
+        return str(data["error"])
+    remark = str(data.get("remark", ""))
+    return remark if remark.startswith("runtime error") else None
+
+
 def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # noqa: C901
     """Send one query, rotating across mirrors and retrying on transient errors.
 
     Each "round" tries every mirror in *servers* once.  On a
-    transient error (429/503/504, a transport error, or a 200 response that is
-    not JSON, which a mirror sends when its database is down) the next mirror is
+    transient error (429/503/504, a transport error, a 200 response that is not
+    JSON, which a mirror sends when its database is down, or JSON that reports a
+    runtime error or a ban) the next mirror is
     tried *immediately* - because the primary mirror's 504 often comes back
     within seconds, falling over to the alternate mirror is much faster than
     sleeping 55 s and retrying the same mirror.  Only if *all* mirrors fail
@@ -229,13 +242,16 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
                 time.sleep(_TRANSPORT_BACKOFF)
             else:
                 try:
-                    return _json_loads(resp.content)
+                    data = _json_loads(resp.content)
                 except ValueError as exc:  # JSONDecodeError from json and orjson
                     last_exc = exc
                     detail = _overpass_error_line(resp.text)
-                    logger.warning(
-                        f"Non-JSON response from {mirror!r}: {detail}; trying next mirror…"
-                    )
+                else:
+                    detail = _json_error(data)
+                    if detail is None:
+                        return data
+                    last_exc = RuntimeError(detail)
+                logger.warning(f"Error answer from {mirror!r}: {detail}; trying next mirror…")
         # All mirrors failed this round - sleep before the next round.
         if round_idx < _REQUEST_ROUNDS - 1:
             logger.info(
