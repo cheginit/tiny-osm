@@ -15,6 +15,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project ad
 
 - A mirror that answers HTTP 200 with an HTML error page (its database is down) no
     longer aborts the fetch: the error line is logged and the next mirror is tried
+- A mirror that answers HTTP 429 is not queried again for 30 seconds, as the Overpass
+    operators require; later queries start with the other mirrors meanwhile
 
 ## [0.1.0] - 2026-04-16
 
