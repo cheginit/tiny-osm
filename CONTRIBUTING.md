@@ -4,6 +4,10 @@ Thank you for your interest in contributing!
 
 ## Development Setup
 
+The pixi environments install on Linux with glibc 2.39 or newer (Ubuntu 24.04 and
+later), on macOS 14 or newer with Apple Silicon, and on 64-bit Windows. Intel Macs are
+not supported.
+
 1. Install [pixi](https://pixi.sh) and [gh](https://github.com/cli/cli#installation).
 1. Clone the repository.
 1. Set up the development environment:
