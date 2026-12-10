@@ -22,7 +22,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        environment: [test312, test314]
+        environment: [test312, test315]
 
     steps:
     - uses: actions/checkout@v6
@@ -42,7 +42,7 @@ jobs:
         slug: ${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}
 
   test-network:
-    name: network - test314, ubuntu-latest
+    name: network - test315, ubuntu-latest
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -50,8 +50,8 @@ jobs:
     - uses: prefix-dev/setup-pixi@v0.9.4
       with:
         pixi-version: v0.86.0
-        environments: test314
-        activate-environment: test314
+        environments: test315
+        activate-environment: test315
         locked: true
     - name: Run network tests
       run: pixi r test-network
