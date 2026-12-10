@@ -14,7 +14,7 @@ pixi r nb-run
 
 <div class="grid cards" markdown>
 
-- [![Austin, TX](images/austin_tx.svg){ loading=lazy }](austin_tx.ipynb "Austin, TX")
+- [![Austin, TX](images/austin_tx.svg){ loading=lazy }](austin_tx.md "Austin, TX")
     **Austin, TX**
 
 </div>

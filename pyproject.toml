@@ -60,13 +60,9 @@ test = [
   "pytest-sugar",
 ]
 docs = [
-  "jupytext",
-  "mike>=2",
-  "mkdocs>=1.6",
-  "mkdocs-jupyter",
-  "mkdocs-materialx",
-  "mkdocstrings[python]>=0.27",
-  "ruff",
+  "mkdocstrings-python",
+  "nbconvert",
+  "zensical",
 ]
 lint = [
   "codespell",
@@ -120,10 +116,10 @@ nb-pair = "jupytext --set-formats 'ipynb,py:percent' docs/examples/*.ipynb"
 nb-clear = "jupyter nbconvert --ClearOutputPreprocessor.enabled=True --to notebook --inplace docs/examples/*.ipynb"
 
 [tool.pixi.feature.docs.tasks]
-docs-build = "mkdocs build --strict"
-docs-serve = { cmd = "mkdocs serve", depends-on = [ "docs-build" ] }
-docs-deploy = "mike deploy --push --title latest latest"
-docs-release = "mike deploy --push --update-aliases $(git describe --tags --abbrev=0) stable"
+# Converts the notebooks with their saved outputs, so docs builds never call the servers.
+notebooks = "python scripts/convert_notebooks.py"
+docs = { cmd = "zensical build --clean --strict", depends-on = [ "notebooks" ] }
+docs-serve = { cmd = "zensical serve", depends-on = [ "notebooks" ] }
 
 [tool.pixi.feature.lint.tasks]
 lint = "pre-commit run --all-files && python scripts/lint_untracked.py && python scripts/lock_sdists.py"
@@ -155,7 +151,7 @@ test315 = { features = [ "test", "py315" ] }
 typecheck = { features = [ "typecheck", "py315" ] }
 # The audit resolves for this Python, so lint stays on the floor.
 lint = { features = [ "lint", "py312" ], no-default-feature = true }
-docs = { features = [ "docs", "py315" ] }
+docs = { features = [ "docs", "py315" ], no-default-feature = true }
 
 [tool.ruff]
 target-version = "py312"
@@ -181,6 +177,7 @@ lint.ignore = [
   "TC003",   # stdlib typing-only imports are cheap, keep simple for docs
   "TRY301",  # raising within try/except is fine for us
 ]
+lint.per-file-ignores.".agents/skills/*/*.py" = [ "INP001" ]
 lint.per-file-ignores."docs/*.py" = [
   "A001",   # shadowing builtins like `license` is fine for file paths
   "INP001", # no need for init files in docs
