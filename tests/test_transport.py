@@ -163,6 +163,18 @@ class TestFetchOneQuery:
             assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
         assert logged in mock_logger.warning.call_args.args[0]
 
+    @pytest.mark.parametrize(
+        "body", [b"null", b"[]", b"123", b'{"message": "Service unavailable"}']
+    )
+    def test_json_without_an_elements_list_falls_over(self, body):
+        good = {"elements": [{"type": "way", "id": 1}]}
+        responses = {
+            _MIRROR: httpx2.Response(200, content=body),
+            _MIRROR_B: httpx2.Response(200, json=good),
+        }
+        with _mock_clients(responses):
+            assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
+
     def test_remark_without_runtime_error_is_an_answer(self):
         body = {"elements": [], "remark": "runtime remark: Timeout is 180 and maxsize is 512 MB."}
         with _mock_clients({_MIRROR: httpx2.Response(200, json=body)}):
