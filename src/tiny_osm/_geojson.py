@@ -27,6 +27,7 @@ Geometry rules
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Any
 
 from tiny_osm._logging import logger
@@ -230,6 +231,34 @@ def _ring_contains_point(ring: list[list[float]], point: list[float]) -> bool:
     return inside
 
 
+def _ring_area(ring: list[list[float]]) -> float:
+    """Absolute shoelace area of a closed ring."""
+    return abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in pairwise(ring))) / 2
+
+
+def _on_ring(ring: list[list[float]], point: list[float]) -> bool:
+    """Return ``True`` if *point* lies on an edge of *ring*."""
+    x, y = point
+    for (x0, y0), (x1, y1) in pairwise(ring):
+        if (
+            (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
+            and min(x0, x1) <= x <= max(x0, x1)
+            and min(y0, y1) <= y <= max(y0, y1)
+        ):
+            return True
+    return False
+
+
+def _ring_holds(outer: list[list[float]], inner: list[list[float]]) -> bool:
+    """Return ``True`` if *inner* lies inside *outer*.
+
+    Vertices on *outer*'s edge prove nothing either way, so at least one vertex must
+    lie strictly inside and none strictly outside.
+    """
+    off_edge = [p for p in inner[:-1] if not _on_ring(outer, p)]
+    return bool(off_edge) and all(_ring_contains_point(outer, p) for p in off_edge)
+
+
 def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:  # noqa: C901
     tags = relation.get("tags") or {}
     if tags.get("type") != "multipolygon":
@@ -258,15 +287,17 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:  # 
         return None
     inner_rings = _assemble_rings(inner_ways)
 
-    # Each polygon starts as [outer]; we append its contained inner rings.
+    # Smallest shell first, so a hole goes to the innermost shell around it (a pond on
+    # an island in a lake). An island whose shell is the lake's hole holds no vertex of
+    # that hole strictly inside, so the hole passes on to the lake.
+    outer_rings.sort(key=_ring_area)
     polygons: list[list[list[list[float]]]] = [[ring] for ring in outer_rings]
     for inner in inner_rings:
-        for idx, outer in enumerate(outer_rings):
-            # A point on the inner ring is either inside its outer shell or
-            # inside no shell at all; testing the first vertex is sufficient.
-            if _ring_contains_point(outer, inner[0]):
-                polygons[idx].append(inner)
-                break
+        idx = next((i for i, outer in enumerate(outer_rings) if _ring_holds(outer, inner)), None)
+        if idx is None:
+            logger.debug(f"relation {relation['id']}: inner ring lies in no outer ring")
+        else:
+            polygons[idx].append(inner)
 
     if len(polygons) == 1:
         return _make_feature(
