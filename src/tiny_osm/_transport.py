@@ -210,6 +210,20 @@ def _json_error(data: Any) -> str | None:
     return None if isinstance(data.get("elements"), list) else "answer has no elements list"
 
 
+def _read_answer(resp: httpx2.Response) -> tuple[Any, str | None]:
+    """Return a 200 answer's decoded JSON and the error it reports, ``None`` when complete."""
+    try:
+        data = _json_loads(resp.content)
+    except ValueError:  # JSONDecodeError from json and orjson
+        return None, _overpass_error_line(resp.text)
+    return data, _json_error(data)
+
+
+def _cooldown_left(mirror: str) -> float:
+    """Seconds until *mirror* may be queried after a 429; zero or less when it may now."""
+    return _COOLDOWN_UNTIL.get(mirror, 0.0) - time.monotonic()
+
+
 def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # noqa: C901
     """Send one query, rotating across mirrors and retrying on transient errors.
 
@@ -227,16 +241,22 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
     for round_idx in range(_REQUEST_ROUNDS):
         # Mirrors cooling down after a 429 go last, soonest-available first; the rest keep
         # the caller's order.
-        now = time.monotonic()
-        for mirror in sorted(servers, key=lambda m: max(_COOLDOWN_UNTIL.get(m, 0.0) - now, 0.0)):
+        pending = sorted(servers, key=lambda m: max(_cooldown_left(m), 0.0))
+        polled: set[str] = set()
+        while pending:
+            mirror = pending.pop(0)
             # On retry rounds, check /status first: by now the rate-limit
             # window has likely reset and /status reflects real availability.
             # On the first round we skip the check - /status only tracks
             # rate-limit slots, not general server load, so it can say
             # "proceed" while the server is still too busy to respond (504).
-            if round_idx > 0:
+            if round_idx > 0 and mirror not in polled:
+                polled.add(mirror)
                 _overpass_pause(mirror)
-            wait = _COOLDOWN_UNTIL.get(mirror, 0.0) - time.monotonic()
+            wait = _cooldown_left(mirror)
+            if wait > 0 and any(_cooldown_left(m) <= 0 for m in pending):
+                pending.append(mirror)  # its /status just answered 429; a free mirror goes first
+                continue
             if wait > 0:
                 logger.info(f"{mirror!r} answered 429; waiting {wait:.0f}s before querying it…")
                 time.sleep(wait)
@@ -254,16 +274,10 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
                 logger.debug(f"Request error on {mirror!r}: {exc}; trying next mirror…")
                 time.sleep(_TRANSPORT_BACKOFF)
             else:
-                try:
-                    data = _json_loads(resp.content)
-                except ValueError as exc:  # JSONDecodeError from json and orjson
-                    last_exc = exc
-                    detail = _overpass_error_line(resp.text)
-                else:
-                    detail = _json_error(data)
-                    if detail is None:
-                        return data
-                    last_exc = RuntimeError(detail)
+                data, detail = _read_answer(resp)
+                if detail is None:
+                    return data
+                last_exc = RuntimeError(detail)
                 logger.warning(f"Error answer from {mirror!r}: {detail}; trying next mirror…")
         # All mirrors failed this round - sleep before the next round.
         if round_idx < _REQUEST_ROUNDS - 1:

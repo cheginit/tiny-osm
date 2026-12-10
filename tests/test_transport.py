@@ -246,6 +246,34 @@ class TestRateLimitCooldown:
             fetch_one_query("q", [_MIRROR, _MIRROR_B])
         assert hits == [_MIRROR]
 
+    def test_status_429_in_a_retry_round_tries_a_free_mirror_first(self):
+        hits: list[tuple[str, str]] = []
+        b_posts = iter([503, 200])
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            url = str(req.url)
+            hits.append((req.method, url))
+            if url.endswith("/status"):
+                status = 429 if url.startswith(_MIRROR.rsplit("/", 1)[0]) else 200
+                return httpx2.Response(status, text="Rate limit: 0")
+            if url == _MIRROR:
+                return httpx2.Response(503)
+            return httpx2.Response(next(b_posts), json={"elements": []})
+
+        clients = {
+            u: httpx2.Client(transport=httpx2.MockTransport(handler)) for u in (_MIRROR, _MIRROR_B)
+        }
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", clients),
+            patch.dict("tiny_osm._transport._COOLDOWN_UNTIL", clear=True),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
+            assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == {"elements": []}
+        round_two = hits[2:]
+        assert ("POST", _MIRROR) not in round_two
+        assert round_two[-1] == ("POST", _MIRROR_B)
+        assert [c.args[0] for c in mock_sleep.call_args_list] == [55.0]
+
     def test_status_429_starts_cooldown(self):
         client = httpx2.Client(transport=httpx2.MockTransport(lambda _req: httpx2.Response(429)))
         with (
