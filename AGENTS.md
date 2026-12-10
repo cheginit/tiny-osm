@@ -43,9 +43,10 @@ One-line summaries of the decisions any code change can break. The IDs point int
     `(type, id)` (D-04).
 - The mirror list comes from `servers=`, then `TINY_OSM_SERVERS`, then the defaults
     (D-05).
-- A 429, a 5xx, a transport, decoding, or redirect-loop error, a 200 that is not JSON,
-    or JSON that reports a runtime error or a ban moves to the next mirror; a round
-    where every mirror fails waits 55 s, for at most three rounds (D-06, D-13).
+- A 3xx, 403, 406, 429, or 5xx, a transport, decoding, or redirect-loop error, a 200
+    that is not JSON, or JSON that reports a runtime error or a ban moves to the next
+    mirror; a round where every mirror fails waits 55 s, for at most three rounds (D-06,
+    D-13).
 - A mirror that answered 429, from `/interpreter` or `/status`, gets no query for 30 s
     (D-07).
 - Every request carries the `tiny-osm` User-Agent and Referer (D-08).

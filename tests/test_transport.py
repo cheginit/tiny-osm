@@ -119,6 +119,11 @@ class TestIsRetryable:
     def test_504_is_retryable(self):
         assert _is_retryable(_http_error(504))
 
+    @pytest.mark.parametrize("status", [301, 302, 307, 403, 406])
+    def test_redirect_and_ban_are_retryable(self, status):
+        # A redirect or a ban is about one mirror; the next one may answer.
+        assert _is_retryable(_http_error(status))
+
     def test_404_not_retryable(self):
         assert not _is_retryable(_http_error(404))
 
@@ -222,6 +227,16 @@ class TestFetchOneQuery:
             patch.dict("tiny_osm._transport._CLIENTS", clients),
             patch("tiny_osm._transport.time.sleep"),
         ):
+            assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
+
+    @pytest.mark.parametrize("status", [301, 403, 406])
+    def test_redirect_or_ban_falls_over(self, status):
+        good = {"elements": [{"type": "way", "id": 1}]}
+        responses = {
+            _MIRROR: httpx2.Response(status),
+            _MIRROR_B: httpx2.Response(200, json=good),
+        }
+        with _mock_clients(responses):
             assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
 
     def test_400_raises_without_trying_the_next_mirror(self):

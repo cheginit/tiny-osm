@@ -98,15 +98,16 @@ and any other Overpass tag filter.
 ### D-06: Failover across mirrors, then a round backoff
 
 - **Status:** accepted, 2026-12-10.
-- **Decision:** A 429, a 5xx, a transport, decoding, or redirect-loop error, or a 200
-    whose body is not JSON moves the query to the next mirror at once; the non-JSON case
-    logs the page's `Error:` line. When every mirror fails in a round, the query waits
-    55 s and tries again, for at most three rounds. From the second round on, each
-    mirror's `/status` page is polled for a free slot first. Any other 4xx raises at
-    once.
+- **Decision:** A 3xx, a 403, a 406, a 429, a 5xx, a transport, decoding, or
+    redirect-loop error, or a 200 whose body is not JSON moves the query to the next
+    mirror at once; the non-JSON case logs the page's `Error:` line. When every mirror
+    fails in a round, the query waits 55 s and tries again, for at most three rounds.
+    From the second round on, each mirror's `/status` page is polled for a free slot
+    first. Any other 4xx, such as a 400 for a malformed query, raises at once.
 - **Why:** overpass-api.de's 504s come back in seconds, so trying another mirror beats
     waiting on the same one; a mirror with its database down answers 200 with an HTML
-    page (L-01).
+    page (L-01). A redirect, a 403, or a 406 (an agent ban) is about one mirror, and the
+    next one may answer; a 400 means the query itself is wrong on every mirror.
 
 ### D-07: Thirty seconds after a 429
 
