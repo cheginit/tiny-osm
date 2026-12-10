@@ -12,7 +12,6 @@ import re
 import time
 from collections.abc import Sequence
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx2
 
@@ -59,21 +58,31 @@ def _client(mirror: str) -> httpx2.Client:
     return _CLIENTS[mirror]
 
 
+def _normalize_server(server: str) -> str:
+    """Return *server* as httpx2 normalizes it, or raise ValidationError if it is not a usable URL."""
+    try:
+        url = httpx2.URL(server)
+    except httpx2.InvalidURL as exc:
+        msg = f"server {server!r} is not a valid URL: {exc}"
+        raise ValidationError(msg) from exc
+    if url.scheme not in ("http", "https") or not url.host or not 0 < (url.port or 1) < 65536:
+        msg = f"server {server!r} is not an http or https URL"
+        raise ValidationError(msg)
+    return str(url)
+
+
 def resolve_servers(servers: Sequence[str] | None) -> list[str]:
     """Return *servers*, else ``TINY_OSM_SERVERS``, else the default mirrors."""
     if servers is None:
         env = os.environ.get(_SERVERS_ENV, "")
         servers = env.split(",") if env.strip() else _OVERPASS_MIRRORS
     stripped = [s.strip() for s in ([servers] if isinstance(servers, str) else servers)]
-    resolved = list(dict.fromkeys(s for s in stripped if s))
+    # Normalized URLs key the clients and cooldowns, so two spellings of one server
+    # share a single 429 cooldown.
+    resolved = list(dict.fromkeys(_normalize_server(s) for s in stripped if s))
     if not resolved:
         msg = "servers must contain at least one Overpass interpreter URL"
         raise ValidationError(msg)
-    for server in resolved:
-        url = urlsplit(server)
-        if url.scheme not in ("http", "https") or not url.netloc:
-            msg = f"server {server!r} is not an http or https URL"
-            raise ValidationError(msg)
     return resolved
 
 

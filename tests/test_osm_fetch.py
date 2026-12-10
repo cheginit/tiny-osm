@@ -88,6 +88,23 @@ class TestServers:
     def test_duplicate_servers_are_dropped(self):
         assert resolve_servers([_MIRROR_B, _MIRROR, _MIRROR_B]) == [_MIRROR_B, _MIRROR]
 
+    @pytest.mark.parametrize(
+        "server",
+        [
+            "https://[::1/interpreter",
+            "https://overpass.example.org:abc/api/interpreter",
+            "https://:443/api/interpreter",
+            "https://overpass.example.org:99999/api/interpreter",
+        ],
+    )
+    def test_malformed_server_raises_validation_error(self, server):
+        with pytest.raises(tiny_osm.ValidationError, match="server"):
+            resolve_servers([server, _MIRROR])
+
+    def test_equivalent_server_spellings_are_one_server(self):
+        upper = "https://OVERPASS.example.org:443/api/interpreter"
+        assert resolve_servers([_MIRROR_B, upper]) == [_MIRROR_B]
+
     def test_empty_servers_raises(self):
         with pytest.raises(tiny_osm.ValidationError, match="at least one"):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[])
