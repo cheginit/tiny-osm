@@ -75,7 +75,10 @@ class TestSubdivideBbox:
         assert max(t[2] for t in tiles) == pytest.approx(-90.0)
         assert bottoms[0] == 25.0
         assert max(t[3] for t in tiles) == pytest.approx(35.0)
-        assert sum((t[2] - t[0]) * (t[3] - t[1]) for t in tiles) == pytest.approx(100.0)
+        xs = [*lefts, max(t[2] for t in tiles)]
+        ys = [*bottoms, max(t[3] for t in tiles)]
+        grid = {(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(n) for j in range(n)}
+        assert set(tiles) == grid
 
 
 class TestBuildOverpassQuery:
