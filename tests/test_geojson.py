@@ -36,6 +36,10 @@ class TestIsArea:
         # Riverbanks drawn as closed ways are still lines unless tagged otherwise
         assert not _is_area({"waterway": "river"})
 
+    def test_area_tag_beside_a_line_value_is_polygon(self):
+        assert _is_area({"natural": "water", "waterway": "river"})
+        assert _is_area({"building": "yes", "natural": "cliff"})
+
     def test_waterway_riverbank_is_polygon(self):
         # riverbank/dock/boatyard are area-valued `waterway` types
         assert _is_area({"waterway": "riverbank"})
@@ -394,6 +398,30 @@ class TestRelationToFeature:
         polygons = feat["geometry"]["coordinates"]
         assert sorted(len(poly) for poly in polygons) == [1, 2]
         assert next(poly for poly in polygons if len(poly) == 2)[0][0] == [0, 0]
+
+    def test_member_with_another_role_is_ignored(self):
+        outer = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
+        other = _member("subarea", [(20, 20), (30, 20), (30, 30), (20, 30), (20, 20)])
+        rel = {
+            "type": "relation",
+            "id": 12,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [outer, other],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
+
+    def test_member_without_a_role_is_outer(self):
+        rel = {
+            "type": "relation",
+            "id": 13,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [_member("", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
 
     def test_fragmented_outer_is_stitched(self):
         # Outer built from 4 open segments

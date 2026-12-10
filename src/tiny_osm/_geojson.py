@@ -73,21 +73,22 @@ def _is_area(tags: dict[str, str]) -> bool:
 
     1. ``area=yes`` → always polygon
     2. ``area=no`` → always line
-    3. ``natural=coastline|cliff|ridge|tree_row`` → line
-    4. ``waterway=river|stream|canal|...`` → line (even when closed)
-    5. Any area-implying key present → polygon
-    6. Otherwise → line
+    3. Any area-implying key present → polygon, except ``natural`` with a value in
+       ``coastline|cliff|ridge|tree_row`` and ``waterway`` with a value in
+       ``river|stream|canal|...``, which do not count
+    4. Otherwise → line
     """
     area = tags.get("area")
     if area == "yes":
         return True
     if area == "no":
         return False
-    if tags.get("natural") in _NATURAL_LINE_VALUES:
-        return False
-    if tags.get("waterway") in _WATERWAY_LINE_VALUES:
-        return False
-    return any(k in tags for k in _AREA_KEYS)
+    line_keys = {
+        key
+        for key, values in (("natural", _NATURAL_LINE_VALUES), ("waterway", _WATERWAY_LINE_VALUES))
+        if tags.get(key) in values
+    }
+    return any(k in tags for k in _AREA_KEYS - line_keys)
 
 
 # ---------------------------------------------------------------------------
@@ -288,8 +289,7 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:  # 
     if tags.get("type") != "multipolygon":
         return None  # only multipolygon relations produce geometries here
 
-    outer_ways: list[list[list[float]]] = []
-    inner_ways: list[list[list[float]]] = []
+    ways: dict[str, list[list[list[float]]]] = {"outer": [], "inner": []}
     for member in relation.get("members", []):
         if member.get("type") != "way":
             continue
@@ -301,15 +301,16 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:  # 
             continue
         # Members without an explicit role default to "outer" - matches the
         # osmnx + JOSM convention for legacy relations.
-        if member.get("role") == "inner":
-            inner_ways.append(coords)
+        role = member.get("role") or "outer"
+        if role in ways:
+            ways[role].append(coords)
         else:
-            outer_ways.append(coords)
+            logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    outer_rings = _assemble_rings(outer_ways)
+    outer_rings = _assemble_rings(ways["outer"])
     if not outer_rings:
         return None
-    inner_rings = _assemble_rings(inner_ways)
+    inner_rings = _assemble_rings(ways["inner"])
 
     # Smallest shell first, so a hole goes to the innermost shell around it (a pond on
     # an island in a lake). An island whose shell is the lake's hole holds no vertex of
