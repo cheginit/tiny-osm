@@ -95,9 +95,11 @@ body's first line in place of `Closes #`.
 
 Wait for CI without a polling loop where your agent's environment forbids one; in a
 plain terminal, `gh pr checks <n> --watch --fail-fast` blocks until the checks finish.
-The ruleset on `main` requires the `Test (<environment>, <runner>)` jobs, the
-`Install dev (<runner>)` jobs, `typecheck`, `lint`, and `build` (AGENTS.md, Gotchas). A
-red check is fixed on the branch and pushed, back through steps 3 to 5.
+The ruleset on `main` requires the Linux and Windows `Test (<environment>, <runner>)`
+and `Install dev (<runner>)` jobs, `typecheck`, `lint`, and `build`.
+`Test (test315, macos-latest)` runs but is not required, since macOS arm64 runners are
+often unavailable; read its result before merging. A red check is fixed on the branch
+and pushed, back through steps 3 to 5.
 
 Merge only when every required check passes and the PR reads CLEAN, with a rebase merge:
 `gh pr merge <n> --rebase`. Record the branch tip first (`TIP=$(git rev-parse "$B")`),
