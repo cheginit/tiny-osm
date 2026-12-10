@@ -307,6 +307,56 @@ class TestRelationToFeature:
         assert feat["geometry"]["type"] == "MultiPolygon"
         assert len(feat["geometry"]["coordinates"]) == 2
 
+    def test_hole_goes_to_innermost_shell(self):
+        # Lake (0..10) with an island (2..8) that holds a pond (4..6): the pond is a hole
+        # of the island shell (3..7), listed after the lake.
+        lake = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
+        island_hole = _member("inner", [(2, 2), (8, 2), (8, 8), (2, 8), (2, 2)])
+        island = _member("outer", [(3, 3), (7, 3), (7, 7), (3, 7), (3, 3)])
+        pond = _member("inner", [(4, 4), (6, 4), (6, 6), (4, 6), (4, 4)])
+        rel = {
+            "type": "relation",
+            "id": 9,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [lake, island, island_hole, pond],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        polygons = feat["geometry"]["coordinates"]
+        by_shell = {tuple(poly[0][0]): [ring[0] for ring in poly[1:]] for poly in polygons}
+        assert by_shell == {(0, 0): [[2, 2]], (3, 3): [[4, 4]]}
+
+    def test_hole_touching_the_shell_edge_is_kept(self):
+        # The hole's first vertex lies on the shell's top edge.
+        outer = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
+        inner = _member("inner", [(5, 10), (6, 8), (4, 8), (5, 10)])
+        rel = {
+            "type": "relation",
+            "id": 10,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [outer, inner],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        assert len(feat["geometry"]["coordinates"]) == 2
+
+    def test_island_sharing_the_hole_boundary_keeps_the_hole_on_the_lake(self):
+        # The island's shell and the lake's hole are the same ring, as when one way
+        # serves both roles.
+        ring = [(2, 2), (8, 2), (8, 8), (2, 8), (2, 2)]
+        lake = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
+        rel = {
+            "type": "relation",
+            "id": 11,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [lake, _member("inner", ring), _member("outer", ring)],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        polygons = feat["geometry"]["coordinates"]
+        assert sorted(len(poly) for poly in polygons) == [1, 2]
+        assert next(poly for poly in polygons if len(poly) == 2)[0][0] == [0, 0]
+
     def test_fragmented_outer_is_stitched(self):
         # Outer built from 4 open segments
         a = _member("outer", [(0, 0), (10, 0)])
