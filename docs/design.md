@@ -164,6 +164,23 @@ and any other Overpass tag filter.
 - **Why:** Callers can tell their own mistake from a server failure (`OverpassError`),
     and code that catches `ValueError` keeps working.
 
+### D-13: A JSON error answer is a mirror failure
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** A 200 whose JSON has an `error` key, or a `remark` that starts with
+    `runtime error`, counts as a failure of that mirror under D-06: the error is logged
+    and the next mirror tried, and its elements are dropped. Any other `remark` passes
+    through with the answer.
+- **Why:** A timed-out query on ovp.dresel.systems came back on 2026-12-10 as HTTP 200
+    with `"elements": []` and
+    `"remark": "runtime error: Query timed out in \"query\" at line 1 after 2 seconds."`,
+    which `fetch()` returned as a valid empty result. Another mirror may have the time
+    or memory the query needs, and a ban on one mirror says nothing about the next.
+- **Rejected:** returning the partial elements with a warning, which leaves a caller who
+    reads no logs with silently incomplete data.
+- **Limits:** A query too large for every mirror ends in `OverpassError` after three
+    rounds; the caller then needs a smaller bounding box.
+
 ## Lessons
 
 ### L-01: An HTML error page aborted every fetch
@@ -178,11 +195,17 @@ After a 429 from the first mirror, the next tile's query went back to that mirro
 no wait, the pattern the Overpass operators ban IPs for. `TestRateLimitCooldown` catches
 it, including a 429 from `/status`.
 
+### L-03: A timed-out query read as an empty area
+
+Overpass reports a query timeout inside a JSON 200, and `fetch()` returned it as a valid
+empty `FeatureCollection`.
+`TestFetchOneQuery::test_json_error_falls_over_to_next_mirror` catches it.
+
 ## Open questions
 
 ### Q-01: Errors inside a JSON 200
 
-- **Status:** open, 2026-12-10.
+- **Status:** answered by D-13, 2026-12-10.
 - **Question:** Overpass reports a query timeout or memory error as JSON with a `remark`
     field and the elements it had so far, and overpass-api.de answers a banned agent
     with `{"error": ...}`. `fetch()` takes both as success, so the caller gets partial

@@ -6,6 +6,7 @@ import time
 from unittest.mock import MagicMock, patch
 
 import httpx2
+import pytest
 
 from tiny_osm._transport import (
     _COOLDOWN_UNTIL,
@@ -135,6 +136,37 @@ class TestFetchOneQuery:
         logged = mock_logger.warning.call_args.args[0]
         assert "Error: runtime error: open64" in logged
         assert "<strong" not in logged
+
+    @pytest.mark.parametrize(
+        ("body", "logged"),
+        [
+            (
+                {
+                    "elements": [],
+                    "remark": 'runtime error: Query timed out in "query" at line 1 after 2 seconds.',
+                },
+                "runtime error: Query timed out",
+            ),
+            (
+                {"error": "Your queries are permanently banned from overpass-api.de."},
+                "permanently banned",
+            ),
+        ],
+    )
+    def test_json_error_falls_over_to_next_mirror(self, body, logged):
+        good = {"elements": [{"type": "way", "id": 1}]}
+        responses = {
+            _MIRROR: httpx2.Response(200, json=body),
+            _MIRROR_B: httpx2.Response(200, json=good),
+        }
+        with _mock_clients(responses), patch("tiny_osm._transport.logger") as mock_logger:
+            assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
+        assert logged in mock_logger.warning.call_args.args[0]
+
+    def test_remark_without_runtime_error_is_an_answer(self):
+        body = {"elements": [], "remark": "runtime remark: Timeout is 180 and maxsize is 512 MB."}
+        with _mock_clients({_MIRROR: httpx2.Response(200, json=body)}):
+            assert fetch_one_query("q", [_MIRROR]) == body
 
 
 class TestRateLimitCooldown:

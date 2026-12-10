@@ -11,7 +11,7 @@ the `docs/design.md` entries the change touches.
     (D-02, D-06, D-07, D-08, L-02).
 1. **The data lies.** A mirror's error page, ban notice, or truncated answer reaches the
     caller as a valid empty or partial `FeatureCollection`, or the tile merge drops or
-    duplicates a feature (D-04, D-06, L-01, Q-01).
+    duplicates a feature (D-04, D-06, D-13, L-01, L-03).
 1. **A boundary breaks.** `httpx2` imported outside `_transport.py`, a geometry library
     on the import path, or a request at import time (D-03, D-11).
 1. **The public surface moves silently.** A public name removed or renamed without a
