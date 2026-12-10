@@ -6,6 +6,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project ad
 
 ## [Unreleased]
 
+### Added
+
+- Choose the Overpass servers with `fetch(..., servers=[...])` or the `TINY_OSM_SERVERS`
+    environment variable (comma-separated interpreter URLs)
+
 ### Fixed
 
 - A mirror that answers HTTP 200 with an HTML error page (its database is down) no

@@ -14,6 +14,7 @@ from tiny_osm.osm_fetch import (
     _fetch_one_query,
     _is_retryable,
     _overpass_pause,
+    _resolve_servers,
     _subdivide_bbox,
     _validate_bbox,
 )
@@ -218,12 +219,51 @@ class TestFetchOneQuery:
             _MIRROR: httpx2.Response(200, text=_DB_DOWN_PAGE),
             _MIRROR_B: httpx2.Response(200, json={"elements": []}),
         }
-        with (
-            _mock_clients(responses),
-            patch("tiny_osm.osm_fetch._OVERPASS_MIRRORS", [_MIRROR, _MIRROR_B]),
-            patch("tiny_osm.osm_fetch.logger") as mock_logger,
-        ):
-            assert _fetch_one_query("q") == {"elements": []}
+        with _mock_clients(responses), patch("tiny_osm.osm_fetch.logger") as mock_logger:
+            assert _fetch_one_query("q", [_MIRROR, _MIRROR_B]) == {"elements": []}
         logged = mock_logger.warning.call_args.args[0]
         assert "Error: runtime error: open64" in logged
         assert "<strong" not in logged
+
+
+class TestServers:
+    _BBOX = (-97.75, 30.25, -97.70, 30.30)
+
+    def _fetch_hits(self, **kwargs) -> list[str]:
+        """Run ``fetch`` against mocked mirrors and return the URLs it posted to."""
+        hits: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            hits.append(str(req.url))
+            return httpx2.Response(200, json={"elements": []})
+
+        clients = {
+            u: httpx2.Client(transport=httpx2.MockTransport(handler)) for u in (_MIRROR, _MIRROR_B)
+        }
+        with patch.dict("tiny_osm.osm_fetch._CLIENTS", clients):
+            fc = tiny_osm.fetch(*self._BBOX, '["highway"]', **kwargs)
+        assert fc["type"] == "FeatureCollection"
+        return hits
+
+    def test_fetch_uses_servers_argument(self, monkeypatch):
+        monkeypatch.delenv("TINY_OSM_SERVERS", raising=False)
+        assert self._fetch_hits(servers=[_MIRROR_B]) == [_MIRROR_B]
+
+    def test_fetch_uses_env_variable(self, monkeypatch):
+        monkeypatch.setenv("TINY_OSM_SERVERS", f" {_MIRROR_B} ,")
+        assert self._fetch_hits() == [_MIRROR_B]
+
+    def test_argument_overrides_env(self, monkeypatch):
+        monkeypatch.setenv("TINY_OSM_SERVERS", _MIRROR)
+        assert _resolve_servers([_MIRROR_B]) == [_MIRROR_B]
+
+    def test_default_without_env(self, monkeypatch):
+        monkeypatch.delenv("TINY_OSM_SERVERS", raising=False)
+        assert _resolve_servers(None)[0] == _MIRROR
+
+    def test_single_string_is_one_server(self):
+        assert _resolve_servers(_MIRROR_B) == [_MIRROR_B]
+
+    def test_empty_servers_raises(self):
+        with pytest.raises(ValueError, match="at least one"):
+            tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[])

@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import math
+import os
 import re
 import time
 from collections.abc import Sequence
@@ -29,6 +30,7 @@ from tiny_osm.exceptions import OverpassError
 __all__ = ["OSMFilters", "fetch"]
 
 
+_SERVERS_ENV = "TINY_OSM_SERVERS"  # comma-separated interpreter URLs
 _OVERPASS_MIRRORS = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",  # no rate limits
@@ -53,9 +55,27 @@ _MAX_QUERY_AREA_M2 = 50_000 * 50_000  # 2 500 km²
 # Module-level HTTP clients — one per mirror so TCP/TLS connections are
 # reused across ``fetch`` calls for the lifetime of the process.
 _TIMEOUT = httpx2.Timeout(_CLIENT_TIMEOUT)
-_CLIENTS: dict[str, httpx2.Client] = {
-    mirror: httpx2.Client(timeout=_TIMEOUT, headers=_HTTP_HEADERS) for mirror in _OVERPASS_MIRRORS
-}
+_CLIENTS: dict[str, httpx2.Client] = {}
+
+
+def _client(mirror: str) -> httpx2.Client:
+    """Return the pooled client for *mirror*, creating it on first use."""
+    if mirror not in _CLIENTS:
+        _CLIENTS[mirror] = httpx2.Client(timeout=_TIMEOUT, headers=_HTTP_HEADERS)
+    return _CLIENTS[mirror]
+
+
+def _resolve_servers(servers: Sequence[str] | None) -> list[str]:
+    """Return *servers*, else ``TINY_OSM_SERVERS``, else the default mirrors."""
+    if servers is None:
+        env = os.environ.get(_SERVERS_ENV, "")
+        servers = env.split(",") if env.strip() else _OVERPASS_MIRRORS
+    resolved = [s.strip() for s in ([servers] if isinstance(servers, str) else servers)]
+    resolved = [s for s in resolved if s]
+    if not resolved:
+        msg = "servers must contain at least one Overpass interpreter URL"
+        raise ValueError(msg)
+    return resolved
 
 
 def _close_clients() -> None:
@@ -210,7 +230,7 @@ def _overpass_pause(mirror: str) -> None:
 
     for _ in range(_STATUS_POLL_MAX):
         try:
-            resp = _CLIENTS[mirror].get(status_url, timeout=10)
+            resp = _client(mirror).get(status_url, timeout=10)
             resp.raise_for_status()
         except httpx2.HTTPError:
             return  # unreachable - proceed anyway
@@ -244,10 +264,10 @@ def _overpass_error_line(text: str) -> str:
     return text[:200].strip()
 
 
-def _fetch_one_query(query: str) -> dict[str, Any]:
+def _fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:
     """Send one query, rotating across mirrors and retrying on transient errors.
 
-    Each "round" tries every mirror in ``_OVERPASS_MIRRORS`` once.  On a
+    Each "round" tries every mirror in *servers* once.  On a
     transient error (429/503/504, a transport error, or a 200 response that is
     not JSON, which a mirror sends when its database is down) the next mirror is
     tried *immediately* - because the primary mirror's 504 often comes back
@@ -258,7 +278,7 @@ def _fetch_one_query(query: str) -> dict[str, Any]:
     """
     last_exc: Exception | None = None
     for round_idx in range(_REQUEST_ROUNDS):
-        for mirror in _OVERPASS_MIRRORS:
+        for mirror in servers:
             # On retry rounds, check /status first: by now the rate-limit
             # window has likely reset and /status reflects real availability.
             # On the first round we skip the check - /status only tracks
@@ -267,7 +287,7 @@ def _fetch_one_query(query: str) -> dict[str, Any]:
             if round_idx > 0:
                 _overpass_pause(mirror)
             try:
-                resp = _CLIENTS[mirror].post(mirror, data={"data": query})
+                resp = _client(mirror).post(mirror, data={"data": query})
                 resp.raise_for_status()
             except httpx2.HTTPStatusError as exc:
                 last_exc = exc
@@ -304,6 +324,8 @@ def fetch(
     right: float,
     top: float,
     osm_filter: str | Sequence[str],
+    *,
+    servers: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Fetch OSM data within a bounding box as a GeoJSON FeatureCollection.
 
@@ -324,6 +346,11 @@ def fetch(
         (e.g. ``'["amenity"="restaurant"]'``).  When a sequence is given,
         each filter is queried separately and the results are merged into a
         single deduplicated FeatureCollection.
+    servers : sequence of str, optional
+        Overpass interpreter URLs to try, in order.  Defaults to the
+        comma-separated URLs in the ``TINY_OSM_SERVERS`` environment variable
+        when it is set, otherwise to overpass-api.de and
+        overpass.private.coffee.
 
     Returns
     -------
@@ -335,7 +362,7 @@ def fetch(
     Raises
     ------
     ValueError
-        If the bounding box is invalid.
+        If the bounding box is invalid or ``servers`` is empty.
     OverpassError
         If all Overpass mirrors fail to return a response.
 
@@ -352,13 +379,14 @@ def fetch(
     >>> fc = fetch(-97.75, 30.25, -97.70, 30.30, osm_filter='["amenity"="restaurant"]')
     """
     _validate_bbox(left, bottom, right, top)
+    servers = _resolve_servers(servers)
 
     filters = [osm_filter] if isinstance(osm_filter, str) else list(osm_filter)
     tiles = _subdivide_bbox(left, bottom, right, top)
     queries = [_build_overpass_query(*tile, f) for tile in tiles for f in filters]
 
     try:
-        responses = [_fetch_one_query(q) for q in queries]
+        responses = [_fetch_one_query(q, servers) for q in queries]
     except Exception as exc:
         raise OverpassError from exc
 
