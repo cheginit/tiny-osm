@@ -1,0 +1,173 @@
+# Design decisions
+
+This page records the design decisions behind `tiny-osm`, the mistakes that shaped them,
+and the questions still open. Contributors and coding agents check it before proposing a
+design change and update it in the same change that makes or reverses a decision.
+
+## Maintaining this page
+
+- Search here before deciding. If a decision (`D-`) or lesson (`L-`) covers the case,
+    follow it, or argue against it with evidence it does not already account for.
+- A new decision gets a `D-` entry with its date. A mistake worth not repeating gets an
+    `L-` entry that names the test or CI job catching it, since a comment or a manual
+    step fires on nothing.
+- Record a decision only when it is hard to reverse: a public name, a wire format, a
+    dependency, or a rule other code relies on. A choice that one commit can undo
+    without breaking a caller gets no entry.
+- To reverse a decision, set the old entry's status to `superseded by D-NN` and keep its
+    text.
+- An answered question (`Q-`) becomes a `D-` entry, and the question's status becomes
+    `answered by D-NN`.
+- Some decisions have a one-line summary under "Design rules" in `AGENTS.md`. Update
+    that line in the same change.
+- Never renumber. New entries take the next free number.
+- D-03, D-04, and D-09 predate this page (release 0.1.0, April 2026) and carry no
+    individual dates.
+
+Each decision lists its status, the decision, why, what was rejected, and its limits.
+
+## Scope
+
+`tiny-osm` fetches OpenStreetMap ways and relations for a bounding box from the Overpass
+API and returns GeoJSON that `geopandas` and other readers take as is. It targets
+constrained installs (AWS Lambda, slim containers, CI runners) where `osmnx` and its
+dependency stack are too heavy, and it covers street networks, waterways, water bodies,
+and any other Overpass tag filter.
+
+## Decisions
+
+### D-01: One runtime dependency, httpx2
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** `httpx2`, Pydantic's maintained fork of httpx, is the only runtime
+    dependency. `orjson` decodes responses when it is installed, and the standard
+    library's `json` otherwise.
+- **Why:** The package exists for small installs. httpx2's 2.0 release renamed the
+    package and changed no other public API.
+- **Rejected:** httpx, which tiny-osm used through 0.1.0.
+- **Limits:** httpx2 verifies TLS against the operating system's trust store
+    (truststore), where httpx used certifi.
+
+### D-02: Blocking API, one request at a time
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** `fetch()` is blocking, and it sends its queries (one per tile and tag
+    filter) one after another. No public or internal async API exists.
+- **Why:** Each Overpass server limits concurrent queries per IP (overpass-api.de runs a
+    slot system; ovp.dresel.systems allows four), and its operators ban IPs that keep
+    querying after a 429. Most bounding boxes are one tile, and the server's query time
+    dominates the wall clock.
+- **Rejected:** an async API, and blocking wrappers over an async core that run tiles
+    concurrently.
+- **Limits:** A box that splits into many tiles takes as many sequential queries.
+
+### D-03: GeoJSON out, no geometry library
+
+- **Status:** accepted.
+- **Decision:** `fetch()` returns a GeoJSON `FeatureCollection` dict built from the
+    Overpass `out geom` answer: rings are stitched, holes assigned, and the OSM
+    polygon-features rules decide which closed ways are areas. Each feature carries
+    `osm_type` and `osm_id` in its properties next to the OSM tags.
+- **Why:** Shapely, GEOS, and pandas would undo the small install of D-01, and
+    `geopandas.GeoDataFrame.from_features` reads the dict directly.
+- **Rejected:** returning a GeoDataFrame or Shapely geometries.
+
+### D-04: Tiles of at most 2,500 km²
+
+- **Status:** accepted.
+- **Decision:** A bounding box larger than 2,500 km² (by an equirectangular area
+    estimate) splits into an n by n grid of tiles. Each tile and tag filter is one
+    query, and the answers merge and deduplicate by `(type, id)` before assembly.
+- **Why:** Large Overpass queries hit the server's memory and time limits; a way that
+    crosses a tile edge comes back from both tiles.
+
+### D-05: Caller-chosen mirrors
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** `fetch(..., servers=[...])` names the Overpass interpreter URLs to try
+    in order. Without it, the comma-separated `TINY_OSM_SERVERS` environment variable
+    applies, and without that, overpass-api.de then overpass.private.coffee. An empty
+    list raises `ValueError`.
+- **Why:** On 2026-12-10 both defaults failed (overpass-api.de at capacity,
+    overpass.private.coffee with its database down) while maps.vk.com and the North
+    America server at ovp.dresel.systems answered, and callers had no way to switch.
+- **Rejected:** a hard-coded list.
+- **Limits:** A regional server answers a query outside its extract with valid, empty
+    JSON, so the failover of D-06 never moves past it.
+
+### D-06: Failover across mirrors, then a round backoff
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** A 429, a 5xx, a transport error, or a 200 whose body is not JSON moves
+    the query to the next mirror at once; the non-JSON case logs the page's `Error:`
+    line. When every mirror fails in a round, the query waits 55 s and tries again, for
+    at most three rounds. From the second round on, each mirror's `/status` page is
+    polled for a free slot first. Any other 4xx raises at once.
+- **Why:** overpass-api.de's 504s come back in seconds, so trying another mirror beats
+    waiting on the same one; a mirror with its database down answers 200 with an HTML
+    page (L-01).
+
+### D-07: Thirty seconds after a 429
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** A mirror that answers 429, from `/interpreter` or from `/status`, gets
+    no query for 30 s. The cooldown is per mirror and lives for the process, so later
+    queries start with the other mirrors and wait out the rest of the 30 s only when no
+    other mirror is left.
+- **Why:** The overpass-api.de operators ban IPs that ignore a 429 and ask for at least
+    30 s before the next query
+    ([forum thread](https://community.openstreetmap.org/t/blocked-ip-on-overpass-api/146883)).
+
+### D-08: Identify the client
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** Every request sends `User-Agent` and `Referer` set to
+    `tiny-osm (https://github.com/cheginit/tiny-osm)`.
+- **Why:** overpass-api.de bans default agents: on 2026-12-10 it answered curl's default
+    agent with "Your queries are permanently banned" while it answered the `tiny-osm`
+    agent normally, and the operators name the default python-requests agent as banned.
+
+### D-09: A private logger
+
+- **Status:** accepted.
+- **Decision:** The `tiny_osm` logger does not propagate to the root logger, and
+    `configure_logger()` sets its console level and an optional log file.
+- **Why:** Retry and failover messages stay out of the caller's logs unless asked for.
+
+### D-10: PyPI packages and wheels only
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** Python packages come from PyPI; `[tool.pixi.dependencies]` holds only
+    system libraries. `pixi.lock` pins no sdist outside `ALLOWED` in
+    `scripts/lock_sdists.py`, which `pixi r lint` runs. The platform floors are glibc
+    2.39 on Linux and macOS 14 on Apple Silicon, and Intel macOS is not a platform.
+- **Why:** pyproj 3.8.0 ships macOS wheels from macOS 14 (arm64) and 15 (x86_64),
+    turbohtml 1.16.5 ships no Intel macOS wheel, and orjson ships its Python 3.15 Linux
+    wheel for glibc 2.39 only. Below those floors pixi builds the sdist, which needs a
+    toolchain the user may lack.
+- **Limits:** The environments do not install on Ubuntu 22.04, RHEL 9, or Intel Macs.
+
+## Lessons
+
+### L-01: An HTML error page aborted every fetch
+
+A mirror with its database down answered HTTP 200 with an HTML page, and the JSON decode
+error escaped the failover loop, so `fetch()` raised `OverpassError` without trying the
+next mirror. `TestFetchOneQuery::test_html_200_falls_over_to_next_mirror` catches it.
+
+### L-02: A 429 was retried at once on the next query
+
+After a 429 from the first mirror, the next tile's query went back to that mirror with
+no wait, the pattern the Overpass operators ban IPs for. `TestRateLimitCooldown` catches
+it, including a 429 from `/status`.
+
+## Open questions
+
+### Q-01: Errors inside a JSON 200
+
+- **Status:** open, 2026-12-10.
+- **Question:** Overpass reports a query timeout or memory error as JSON with a `remark`
+    field and the elements it had so far, and overpass-api.de answers a banned agent
+    with `{"error": ...}`. `fetch()` takes both as success, so the caller gets partial
+    or empty data with no warning. Should a `remark` or `error` key raise, fail over, or
+    warn?
