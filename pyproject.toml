@@ -23,6 +23,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
@@ -72,19 +73,23 @@ urls.Homepage = "https://cheginit.github.io/tiny-osm"
 urls.Issues = "https://github.com/cheginit/tiny-osm/issues"
 
 [tool.hatch]
+version.source = "vcs"
 build.targets.wheel.packages = [
   "src/tiny_osm",
 ]
-version.source = "vcs"
 
-[tool.pixi.environments]
-dev = { features = [ "dev", "py314" ] }
-test311 = { features = [ "test", "py311" ] }
-test314 = { features = [ "test", "py314" ] }
-test315 = { features = [ "test", "py315" ] }
-typecheck = { features = [ "typecheck", "py314" ] }
-lint = { features = [ "lint", "py314" ], no-default-feature = true }
-docs = { features = [ "docs", "py314" ] }
+[tool.pixi.workspace]
+channels = [ "conda-forge" ]
+platforms = [ "linux-64", { platform = "osx-arm64", macos = "14.0" }, "win-64" ]
+
+[tool.pixi.pypi-dependencies]
+tiny_osm = { path = ".", editable = true }
+
+[tool.pixi.tasks]
+# Usage: pixi r release v0.1.0
+release = { cmd = "git tag -a {{ version }} -m {{ version }} && git push && git push --tags", args = [
+  { arg = "version" },
+] }
 
 [tool.pixi.feature.dev.tasks]
 # Preview unreleased changes without writing to CHANGELOG.md
@@ -141,18 +146,14 @@ html = { cmd = [ "coverage", "html" ], depends-on = [ "report" ] }
 [tool.pixi.feature.typecheck.tasks]
 typecheck = "pyright"
 
-[tool.pixi.pypi-dependencies]
-tiny_osm = { path = ".", editable = true }
-
-[tool.pixi.tasks]
-# Usage: pixi r release v0.1.0
-release = { cmd = "git tag -a {{ version }} -m {{ version }} && git push && git push --tags", args = [
-  { arg = "version" }
-] }
-
-[tool.pixi.workspace]
-channels = [ "conda-forge" ]
-platforms = [ "linux-64", { platform = "osx-arm64", macos = "14.0" }, "win-64" ]
+[tool.pixi.environments]
+dev = { features = [ "dev", "py314" ] }
+test311 = { features = [ "test", "py311" ] }
+test314 = { features = [ "test", "py314" ] }
+test315 = { features = [ "test", "py315" ] }
+typecheck = { features = [ "typecheck", "py314" ] }
+lint = { features = [ "lint", "py314" ], no-default-feature = true }
+docs = { features = [ "docs", "py314" ] }
 
 [tool.ruff]
 target-version = "py311"
@@ -226,13 +227,13 @@ expand_tables = [ "tool.git-cliff", "tool.pixi" ]
 
 [tool.pyright]
 pythonVersion = "3.11"
+typeCheckingMode = "strict"
 include = [ "src" ]
 ignore = [
-  "docs/examples/*.py",
   "docs/examples/*.ipynb",
+  "docs/examples/*.py",
   "tests/*.py",
 ]
-typeCheckingMode = "strict"
 # Third-party libs in scientific Python often lack complete stubs
 reportMissingTypeStubs = false
 reportUnknownArgumentType = false
@@ -242,6 +243,9 @@ reportUnknownParameterType = false
 reportUnknownVariableType = false
 
 [tool.pytest]
+ini_options.testpaths = [
+  "tests",
+]
 ini_options.addopts = [
   "--import-mode=importlib",
   "-v",
@@ -253,29 +257,26 @@ ini_options.addopts = [
   "--durations=5",
   "--basetemp=.pytest_tmp",
 ]
-ini_options.doctest_optionflags = "NORMALIZE_WHITESPACE IGNORE_EXCEPTION_DETAIL NUMBER"
 ini_options.markers = [
   "network: tests that make requests to external services",
 ]
-ini_options.testpaths = [
-  "tests",
-]
+ini_options.doctest_optionflags = "NORMALIZE_WHITESPACE IGNORE_EXCEPTION_DETAIL NUMBER"
 
 [tool.coverage]
-run.branch = true
-run.parallel = true
 run.source_pkgs = [
   "tiny_osm",
 ]
+run.branch = true
+run.parallel = true
 paths.source = [ "src", "*/site-packages" ]
+report.omit = [
+  "**/__init__.py",
+]
 report.exclude_lines = [
   "if sys.platform",
   "if TYPE_CHECKING:",
 ]
 report.ignore_errors = true
-report.omit = [
-  "**/__init__.py",
-]
 
 [tool.git-cliff.changelog]
 header = """
