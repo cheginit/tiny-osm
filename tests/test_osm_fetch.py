@@ -11,6 +11,7 @@ import tiny_osm
 from tiny_osm.osm_fetch import (
     _bbox_area_m2,
     _build_overpass_query,
+    _fetch_one_query,
     _is_retryable,
     _overpass_pause,
     _subdivide_bbox,
@@ -184,3 +185,45 @@ class TestQueryOsmByBbox:
         assert isinstance(osm_rivers_result, dict)
         assert osm_rivers_result["type"] == "FeatureCollection"
         assert len(osm_rivers_result["features"]) > 0
+
+
+_MIRROR_B = "https://overpass.example.org/api/interpreter"
+_DB_DOWN_PAGE = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+  <meta http-equiv="content-type" content="text/html; charset=utf-8" lang="en"/>
+  <title>OSM3S Response</title>
+</head>
+<body>
+<p>The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.</p>
+<p><strong style="color:#FF0000">Error</strong>: runtime error: open64: 2 No such file or directory /opt/osm/db//osm3s_osm_base Dispatcher_Client::1 </p>
+</body>
+</html>
+"""
+
+
+def _mock_clients(responses: dict[str, httpx2.Response]):
+    """Patch ``_CLIENTS`` with real clients whose transports answer from *responses*."""
+    clients = {
+        url: httpx2.Client(transport=httpx2.MockTransport(lambda _req, r=resp: r))
+        for url, resp in responses.items()
+    }
+    return patch.dict("tiny_osm.osm_fetch._CLIENTS", clients)
+
+
+class TestFetchOneQuery:
+    def test_html_200_falls_over_to_next_mirror(self):
+        responses = {
+            _MIRROR: httpx2.Response(200, text=_DB_DOWN_PAGE),
+            _MIRROR_B: httpx2.Response(200, json={"elements": []}),
+        }
+        with (
+            _mock_clients(responses),
+            patch("tiny_osm.osm_fetch._OVERPASS_MIRRORS", [_MIRROR, _MIRROR_B]),
+            patch("tiny_osm.osm_fetch.logger") as mock_logger,
+        ):
+            assert _fetch_one_query("q") == {"elements": []}
+        logged = mock_logger.warning.call_args.args[0]
+        assert "Error: runtime error: open64" in logged
+        assert "<strong" not in logged

@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import math
+import re
 import time
 from collections.abc import Sequence
 from typing import Any
@@ -235,11 +236,20 @@ def _is_retryable(exc: Exception) -> bool:
     return isinstance(exc, httpx2.TransportError)
 
 
+def _overpass_error_line(text: str) -> str:
+    """Return the ``Error: ...`` line of an Overpass HTML error page, tags stripped."""
+    for line in text.splitlines():
+        if "Error" in line:
+            return re.sub(r"<[^>]+>", "", line).strip()
+    return text[:200].strip()
+
+
 def _fetch_one_query(query: str) -> dict[str, Any]:
     """Send one query, rotating across mirrors and retrying on transient errors.
 
     Each "round" tries every mirror in ``_OVERPASS_MIRRORS`` once.  On a
-    transient error (429/503/504 or a transport error) the next mirror is
+    transient error (429/503/504, a transport error, or a 200 response that is
+    not JSON, which a mirror sends when its database is down) the next mirror is
     tried *immediately* - because the primary mirror's 504 often comes back
     within seconds, falling over to the alternate mirror is much faster than
     sleeping 55 s and retrying the same mirror.  Only if *all* mirrors fail
@@ -259,7 +269,6 @@ def _fetch_one_query(query: str) -> dict[str, Any]:
             try:
                 resp = _CLIENTS[mirror].post(mirror, data={"data": query})
                 resp.raise_for_status()
-                return _json_loads(resp.content)
             except httpx2.HTTPStatusError as exc:
                 last_exc = exc
                 if not _is_retryable(exc):
@@ -269,6 +278,15 @@ def _fetch_one_query(query: str) -> dict[str, Any]:
                 last_exc = exc
                 logger.debug(f"Transport error on {mirror!r}: {exc}; trying next mirror…")
                 time.sleep(_TRANSPORT_BACKOFF)
+            else:
+                try:
+                    return _json_loads(resp.content)
+                except ValueError as exc:  # JSONDecodeError from json and orjson
+                    last_exc = exc
+                    detail = _overpass_error_line(resp.text)
+                    logger.warning(
+                        f"Non-JSON response from {mirror!r}: {detail}; trying next mirror…"
+                    )
         # All mirrors failed this round - sleep before the next round.
         if round_idx < _REQUEST_ROUNDS - 1:
             logger.info(
