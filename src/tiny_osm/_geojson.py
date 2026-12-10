@@ -96,9 +96,17 @@ def _is_area(tags: dict[str, str]) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _coords_from_geometry(geom: list[dict[str, float]]) -> list[list[float]]:
-    """Convert Overpass ``[{lat, lon}, ...]`` to GeoJSON ``[[lon, lat], ...]``."""
-    return [[p["lon"], p["lat"]] for p in geom]
+def _coords_from_geometry(geom: list[dict[str, float] | None]) -> list[list[float]]:
+    """Convert Overpass ``[{lat, lon}, ...]`` to GeoJSON ``[[lon, lat], ...]``.
+
+    Overpass sends ``null`` for a node it does not hold; such a geometry is incomplete,
+    so it converts to no coordinates and its element or member is dropped.
+    """
+    coords = [[p["lon"], p["lat"]] for p in geom if p is not None]
+    if len(coords) < len(geom):
+        logger.debug("dropping a geometry with missing nodes")
+        return []
+    return coords
 
 
 def _is_closed(coords: list[list[float]]) -> bool:

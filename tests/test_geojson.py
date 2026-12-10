@@ -476,6 +476,32 @@ class TestElementsToFeatures:
         geom_types = {f["geometry"]["type"] for f in fc["features"]}
         assert geom_types == {"LineString", "Point"}
 
+    def test_null_geometry_point_drops_only_its_element(self):
+        # Overpass sends null for a node it does not hold, e.g. at a regional extract's edge.
+        broken = {
+            "type": "way",
+            "id": 1,
+            "tags": {"highway": "residential"},
+            "geometry": [{"lat": 0.0, "lon": 0.0}, None, {"lat": 1.0, "lon": 1.0}],
+        }
+        rel = {
+            "type": "relation",
+            "id": 2,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [
+                _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)]),
+                {
+                    "type": "way",
+                    "ref": 3,
+                    "role": "inner",
+                    "geometry": [{"lat": 2.0, "lon": 2.0}, None],
+                },
+            ],
+        }
+        good = _way((0, 0), (1, 1), way_id=4, tags={"highway": "residential"})
+        fc = elements_to_features([{"elements": [broken, rel, good]}])
+        assert sorted(f["id"] for f in fc["features"]) == ["relation/2", "way/4"]
+
     def test_unknown_element_type_is_skipped(self):
         fc = elements_to_features([{"elements": [{"type": "bogus", "id": 1}]}])
         assert fc["features"] == []
