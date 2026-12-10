@@ -80,6 +80,14 @@ class TestServers:
     def test_single_string_is_one_server(self):
         assert resolve_servers(_MIRROR_B) == [_MIRROR_B]
 
+    @pytest.mark.parametrize("server", ["overpass-api.de/api/interpreter", "ftp://x/interpreter"])
+    def test_server_without_http_scheme_raises(self, server):
+        with pytest.raises(tiny_osm.ValidationError, match="http"):
+            resolve_servers([server])
+
+    def test_duplicate_servers_are_dropped(self):
+        assert resolve_servers([_MIRROR_B, _MIRROR, _MIRROR_B]) == [_MIRROR_B, _MIRROR]
+
     def test_empty_servers_raises(self):
         with pytest.raises(tiny_osm.ValidationError, match="at least one"):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[])

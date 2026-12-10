@@ -159,11 +159,11 @@ and any other Overpass tag filter.
 ### D-12: `ValidationError` for bad arguments
 
 - **Status:** accepted, 2026-12-10.
-- **Decision:** An invalid bounding box or an empty `servers` list raises
-    `tiny_osm.ValidationError`, a `ValueError` subclass, before any request goes out. A
-    bounding box is invalid when a value is not finite, a longitude lies outside \[-180,
-    180\] or a latitude outside [-90, 90], or left is not below right or bottom not
-    below top.
+- **Decision:** An invalid bounding box, an empty `servers` list, or a server that is
+    not an http or https URL raises `tiny_osm.ValidationError`, a `ValueError` subclass,
+    before any request goes out. A bounding box is invalid when a value is not finite, a
+    longitude lies outside [-180, 180] or a latitude outside [-90, 90], or left is not
+    below right or bottom not below top.
 - **Why:** Callers can tell their own mistake from a server failure (`OverpassError`),
     and code that catches `ValueError` keeps working.
 

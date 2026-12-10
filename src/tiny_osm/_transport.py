@@ -12,6 +12,7 @@ import re
 import time
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
 
@@ -63,11 +64,16 @@ def resolve_servers(servers: Sequence[str] | None) -> list[str]:
     if servers is None:
         env = os.environ.get(_SERVERS_ENV, "")
         servers = env.split(",") if env.strip() else _OVERPASS_MIRRORS
-    resolved = [s.strip() for s in ([servers] if isinstance(servers, str) else servers)]
-    resolved = [s for s in resolved if s]
+    stripped = [s.strip() for s in ([servers] if isinstance(servers, str) else servers)]
+    resolved = list(dict.fromkeys(s for s in stripped if s))
     if not resolved:
         msg = "servers must contain at least one Overpass interpreter URL"
         raise ValidationError(msg)
+    for server in resolved:
+        url = urlsplit(server)
+        if url.scheme not in ("http", "https") or not url.netloc:
+            msg = f"server {server!r} is not an http or https URL"
+            raise ValidationError(msg)
     return resolved
 
 

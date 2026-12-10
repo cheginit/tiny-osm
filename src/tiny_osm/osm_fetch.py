@@ -85,8 +85,8 @@ def fetch(
     Raises
     ------
     ValidationError
-        If the bounding box is invalid or ``servers`` is empty. It subclasses
-        ``ValueError``.
+        If the bounding box is invalid, ``servers`` is empty, or a server is not an
+        http or https URL. It subclasses ``ValueError``.
     OverpassError
         If all Overpass mirrors fail to return a response.
 
