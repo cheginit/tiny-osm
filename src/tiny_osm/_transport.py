@@ -1,0 +1,246 @@
+"""HTTP to the Overpass mirrors: failover, backoff, and the per-mirror 429 cooldown.
+
+The only module that imports ``httpx2``.
+"""
+
+from __future__ import annotations
+
+import atexit
+import contextlib
+import os
+import re
+import time
+from collections.abc import Sequence
+from typing import Any
+
+import httpx2
+
+try:
+    from orjson import loads as _json_loads  # pyright: ignore[reportMissingImports]
+except ImportError:
+    from json import loads as _json_loads
+
+from tiny_osm._logging import logger
+from tiny_osm._query import OVERPASS_SERVER_TIMEOUT
+
+_SERVERS_ENV = "TINY_OSM_SERVERS"  # comma-separated interpreter URLs
+_OVERPASS_MIRRORS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",  # no rate limits
+]
+_OVERPASS_TRANSFER_BUFFER = 30  # seconds to receive the response body
+_CLIENT_TIMEOUT = OVERPASS_SERVER_TIMEOUT + _OVERPASS_TRANSFER_BUFFER
+_REQUEST_ROUNDS = 3  # max rounds - each round tries every mirror once
+_TRANSPORT_BACKOFF = 1.0  # base seconds for transport-error backoff within a round
+_BUSY_BACKOFF = 55.0  # seconds to wait between rounds
+_RATE_LIMIT_COOLDOWN = 30.0  # Overpass operators ban IPs that query again sooner after a 429
+_USER_AGENT = "tiny-osm (https://github.com/cheginit/tiny-osm)"
+_HTTP_HEADERS = {
+    "User-Agent": _USER_AGENT,
+    "referer": _USER_AGENT,
+    "Accept-Language": "en",
+}
+_STATUS_POLL_PAUSE = 5  # seconds between /status re-polls when no slot is free
+_STATUS_POLL_MAX = 12  # maximum number of /status polls before giving up
+
+# Module-level HTTP clients — one per mirror so TCP/TLS connections are
+# reused across ``fetch`` calls for the lifetime of the process.
+_TIMEOUT = httpx2.Timeout(_CLIENT_TIMEOUT)
+_CLIENTS: dict[str, httpx2.Client] = {}
+_COOLDOWN_UNTIL: dict[str, float] = {}  # mirror -> time.monotonic() when it may be queried
+
+
+def _client(mirror: str) -> httpx2.Client:
+    """Return the pooled client for *mirror*, creating it on first use."""
+    if mirror not in _CLIENTS:
+        _CLIENTS[mirror] = httpx2.Client(timeout=_TIMEOUT, headers=_HTTP_HEADERS)
+    return _CLIENTS[mirror]
+
+
+def resolve_servers(servers: Sequence[str] | None) -> list[str]:
+    """Return *servers*, else ``TINY_OSM_SERVERS``, else the default mirrors."""
+    if servers is None:
+        env = os.environ.get(_SERVERS_ENV, "")
+        servers = env.split(",") if env.strip() else _OVERPASS_MIRRORS
+    resolved = [s.strip() for s in ([servers] if isinstance(servers, str) else servers)]
+    resolved = [s for s in resolved if s]
+    if not resolved:
+        msg = "servers must contain at least one Overpass interpreter URL"
+        raise ValueError(msg)
+    return resolved
+
+
+def _close_clients() -> None:
+    """Close all module-level HTTP clients on process exit."""
+    for c in _CLIENTS.values():
+        c.close()
+
+
+atexit.register(_close_clients)
+
+
+def _parse_status(text: str) -> tuple[str, float]:
+    """Parse a /status response body into a (action, seconds) decision.
+
+    Returns one of:
+
+    - ``("done", 0)`` - a slot is free, the mirror has no slot management, or
+      the format is unrecognized; proceed with the query immediately.
+    - ``("poll", 0)`` - all slots are currently occupied; sleep briefly and
+      re-poll ``/status``.
+    - ``("wait", N)`` - a slot becomes free in ``N`` seconds; sleep then proceed.
+    """
+    lines = text.strip().splitlines()
+
+    # Rate limit: 0 means the mirror has no slot management (e.g. private.coffee).
+    rate_limit = 0
+    for line in lines:
+        if line.startswith("Rate limit:"):
+            with contextlib.suppress(IndexError, ValueError):
+                rate_limit = int(line.split(":")[1].strip())
+            break
+    if rate_limit == 0:
+        return ("done", 0.0)
+
+    # Line index 4 holds the slot-availability status when rate_limit > 0.
+    try:
+        slot_line = lines[4]
+        first = slot_line.split()[0]
+    except IndexError:
+        return ("done", 0.0)
+
+    # Format A: "N slots available now."
+    try:
+        available = int(first)
+    except ValueError:
+        available = None
+    if available is not None:
+        return ("done", 0.0) if available > 0 else ("poll", 0.0)
+
+    # Format B: Slot available after an ISO timestamp, in N seconds.
+    if first == "Slot":
+        try:
+            tokens = slot_line.split()
+            wait = max(float(tokens[tokens.index("in") + 1]), 1.0)
+        except (ValueError, IndexError):
+            return ("poll", 0.0)
+        else:
+            return ("wait", wait)
+
+    # Format C: "Currently running queries:", all slots occupied.
+    # Anything else is an unrecognized status, proceed with the query.
+    return ("poll", 0.0) if first == "Currently" else ("done", 0.0)
+
+
+def _cool_down_on_429(mirror: str, exc: httpx2.HTTPError) -> None:
+    """Hold *mirror* back for ``_RATE_LIMIT_COOLDOWN`` seconds if *exc* is a 429."""
+    if isinstance(exc, httpx2.HTTPStatusError) and exc.response.status_code == 429:
+        _COOLDOWN_UNTIL[mirror] = time.monotonic() + _RATE_LIMIT_COOLDOWN
+
+
+def _overpass_pause(mirror: str) -> None:
+    """Block until an Overpass slot is available on *mirror*.
+
+    Fetches ``{mirror_base}/status`` and parses the slot-availability line.
+    Servers with ``Rate limit: 0`` (e.g. overpass.private.coffee) are treated
+    as always-available and return immediately.  If the status endpoint is
+    unreachable the function returns immediately so the query is attempted
+    regardless.
+    """
+    status_url = mirror.replace("/interpreter", "/status")
+
+    for _ in range(_STATUS_POLL_MAX):
+        try:
+            resp = _client(mirror).get(status_url, timeout=10)
+            resp.raise_for_status()
+        except httpx2.HTTPError as exc:
+            _cool_down_on_429(mirror, exc)
+            return  # unreachable - proceed anyway
+
+        action, seconds = _parse_status(resp.text)
+        if action == "done":
+            return
+        if action == "wait":
+            logger.info(f"No Overpass slot on {mirror!r}; waiting {seconds:.0f}s…")
+            time.sleep(seconds)
+            return
+        # action == "poll": all slots occupied, re-check after a short pause.
+        time.sleep(_STATUS_POLL_PAUSE)
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """Return True for transient errors worth retrying."""
+    if isinstance(exc, httpx2.HTTPStatusError):
+        status = exc.response.status_code
+        # 429: rate-limited - our slot is occupied by a still-running timed-out query;
+        # _overpass_pause on the next attempt will poll /status and wait for a free slot.
+        return status == 429 or status >= 500
+    return isinstance(exc, httpx2.TransportError)
+
+
+def _overpass_error_line(text: str) -> str:
+    """Return the ``Error: ...`` line of an Overpass HTML error page, tags stripped."""
+    for line in text.splitlines():
+        if "Error" in line:
+            return re.sub(r"<[^>]+>", "", line).strip()
+    return text[:200].strip()
+
+
+def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # noqa: C901
+    """Send one query, rotating across mirrors and retrying on transient errors.
+
+    Each "round" tries every mirror in *servers* once.  On a
+    transient error (429/503/504, a transport error, or a 200 response that is
+    not JSON, which a mirror sends when its database is down) the next mirror is
+    tried *immediately* - because the primary mirror's 504 often comes back
+    within seconds, falling over to the alternate mirror is much faster than
+    sleeping 55 s and retrying the same mirror.  Only if *all* mirrors fail
+    in a round do we sleep ``_BUSY_BACKOFF`` before the next round, giving
+    the servers time to recover.
+    """
+    last_exc: Exception | None = None
+    for round_idx in range(_REQUEST_ROUNDS):
+        # Mirrors cooling down after a 429 go last, soonest-available first.
+        for mirror in sorted(servers, key=lambda m: _COOLDOWN_UNTIL.get(m, 0.0)):
+            # On retry rounds, check /status first: by now the rate-limit
+            # window has likely reset and /status reflects real availability.
+            # On the first round we skip the check - /status only tracks
+            # rate-limit slots, not general server load, so it can say
+            # "proceed" while the server is still too busy to respond (504).
+            if round_idx > 0:
+                _overpass_pause(mirror)
+            wait = _COOLDOWN_UNTIL.get(mirror, 0.0) - time.monotonic()
+            if wait > 0:
+                logger.info(f"{mirror!r} answered 429; waiting {wait:.0f}s before querying it…")
+                time.sleep(wait)
+            try:
+                resp = _client(mirror).post(mirror, data={"data": query})
+                resp.raise_for_status()
+            except httpx2.HTTPStatusError as exc:
+                last_exc = exc
+                if not _is_retryable(exc):
+                    raise
+                _cool_down_on_429(mirror, exc)
+                logger.info(f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…")
+            except httpx2.TransportError as exc:
+                last_exc = exc
+                logger.debug(f"Transport error on {mirror!r}: {exc}; trying next mirror…")
+                time.sleep(_TRANSPORT_BACKOFF)
+            else:
+                try:
+                    return _json_loads(resp.content)
+                except ValueError as exc:  # JSONDecodeError from json and orjson
+                    last_exc = exc
+                    detail = _overpass_error_line(resp.text)
+                    logger.warning(
+                        f"Non-JSON response from {mirror!r}: {detail}; trying next mirror…"
+                    )
+        # All mirrors failed this round - sleep before the next round.
+        if round_idx < _REQUEST_ROUNDS - 1:
+            logger.info(
+                f"All mirrors failed round {round_idx + 1}; "
+                f"waiting {_BUSY_BACKOFF:.0f}s before next round…"
+            )
+            time.sleep(_BUSY_BACKOFF)
+    assert last_exc is not None  # noqa: S101 - loop always sets it on failure
+    raise last_exc

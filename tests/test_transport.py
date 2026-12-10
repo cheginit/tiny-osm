@@ -1,0 +1,186 @@
+"""Tests for tiny_osm._transport."""
+
+from __future__ import annotations
+
+import time
+from unittest.mock import MagicMock, patch
+
+import httpx2
+
+from tiny_osm._transport import (
+    _COOLDOWN_UNTIL,
+    _is_retryable,
+    _overpass_pause,
+    fetch_one_query,
+)
+
+_MIRROR = "https://overpass-api.de/api/interpreter"
+
+
+def _mock_status(text: str) -> MagicMock:
+    """Return a mock httpx2.Response whose .text == text."""
+    m = MagicMock(spec=httpx2.Response)
+    m.text = text
+    m.raise_for_status = MagicMock()
+    return m
+
+
+class TestOverpassPause:
+    def _patch_client_get(self, return_value=None, side_effect=None):
+        """Patch the module-level client's .get for a single mirror."""
+        mock_client = MagicMock(spec=httpx2.Client)
+        if side_effect is not None:
+            mock_client.get.side_effect = side_effect
+        else:
+            mock_client.get.return_value = return_value
+        return patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: mock_client})
+
+    def test_returns_immediately_when_slots_available(self):
+        status = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: x\nRate limit: 2\n2 slots available now.\nCurrently running queries:"
+        with self._patch_client_get(return_value=_mock_status(status)):
+            _overpass_pause(_MIRROR)  # must return without sleeping
+
+    def test_returns_immediately_for_zero_rate_limit(self):
+        status = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: none\nRate limit: 0\nCurrently running queries:"
+        with self._patch_client_get(return_value=_mock_status(status)):
+            _overpass_pause(_MIRROR)  # private.coffee pattern - no slot management
+
+    def test_waits_when_slot_line_says_slot_available_after(self):
+        status = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: x\nRate limit: 2\nSlot available after: 2026-01-01T00:00:00Z, in 7 seconds.\nCurrently running queries:"
+        with (
+            self._patch_client_get(return_value=_mock_status(status)),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
+            _overpass_pause(_MIRROR)
+            mock_sleep.assert_called_once_with(7.0)
+
+    def test_returns_immediately_on_status_error(self):
+        with self._patch_client_get(side_effect=httpx2.ConnectError("unreachable")):
+            _overpass_pause(_MIRROR)  # must not raise
+
+    def test_polls_until_slot_available(self):
+        no_slot = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: x\nRate limit: 2\n0 slots available now.\nCurrently running queries:"
+        has_slot = "Connected as: 1\nCurrent time: T\nAnnounced endpoint: x\nRate limit: 2\n1 slots available now.\nCurrently running queries:"
+        responses = [_mock_status(no_slot), _mock_status(no_slot), _mock_status(has_slot)]
+        with (
+            self._patch_client_get(side_effect=responses),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
+            _overpass_pause(_MIRROR)
+            assert mock_sleep.call_count == 2  # slept twice before slot was free
+
+
+def _http_error(status: int) -> httpx2.HTTPStatusError:
+    req = httpx2.Request("POST", _MIRROR)
+    resp = httpx2.Response(status, request=req)
+    return httpx2.HTTPStatusError(str(status), request=req, response=resp)
+
+
+class TestIsRetryable:
+    def test_429_is_retryable(self):
+        assert _is_retryable(_http_error(429))
+
+    def test_500_is_retryable(self):
+        assert _is_retryable(_http_error(500))
+
+    def test_503_is_retryable(self):
+        assert _is_retryable(_http_error(503))
+
+    def test_504_is_retryable(self):
+        assert _is_retryable(_http_error(504))
+
+    def test_404_not_retryable(self):
+        assert not _is_retryable(_http_error(404))
+
+    def test_400_not_retryable(self):
+        assert not _is_retryable(_http_error(400))
+
+    def test_transport_error_is_retryable(self):
+        assert _is_retryable(httpx2.ConnectError("connection refused"))
+
+
+_MIRROR_B = "https://overpass.example.org/api/interpreter"
+_DB_DOWN_PAGE = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+  <meta http-equiv="content-type" content="text/html; charset=utf-8" lang="en"/>
+  <title>OSM3S Response</title>
+</head>
+<body>
+<p>The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.</p>
+<p><strong style="color:#FF0000">Error</strong>: runtime error: open64: 2 No such file or directory /opt/osm/db//osm3s_osm_base Dispatcher_Client::1 </p>
+</body>
+</html>
+"""
+
+
+def _mock_clients(responses: dict[str, httpx2.Response]):
+    """Patch ``_CLIENTS`` with real clients whose transports answer from *responses*."""
+    clients = {
+        url: httpx2.Client(transport=httpx2.MockTransport(lambda _req, r=resp: r))
+        for url, resp in responses.items()
+    }
+    return patch.dict("tiny_osm._transport._CLIENTS", clients)
+
+
+class TestFetchOneQuery:
+    def test_html_200_falls_over_to_next_mirror(self):
+        responses = {
+            _MIRROR: httpx2.Response(200, text=_DB_DOWN_PAGE),
+            _MIRROR_B: httpx2.Response(200, json={"elements": []}),
+        }
+        with _mock_clients(responses), patch("tiny_osm._transport.logger") as mock_logger:
+            assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == {"elements": []}
+        logged = mock_logger.warning.call_args.args[0]
+        assert "Error: runtime error: open64" in logged
+        assert "<strong" not in logged
+
+
+class TestRateLimitCooldown:
+    def _clients(self, hits: list[str]):
+        """Mirror A always answers 429, mirror B answers JSON; record every POST."""
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            hits.append(str(req.url))
+            if str(req.url) == _MIRROR:
+                return httpx2.Response(429)
+            return httpx2.Response(200, json={"elements": []})
+
+        clients = {
+            u: httpx2.Client(transport=httpx2.MockTransport(handler)) for u in (_MIRROR, _MIRROR_B)
+        }
+        return patch.dict("tiny_osm._transport._CLIENTS", clients)
+
+    def test_next_query_skips_mirror_that_answered_429(self):
+        hits: list[str] = []
+        with (
+            self._clients(hits),
+            patch.dict("tiny_osm._transport._COOLDOWN_UNTIL", clear=True),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
+            fetch_one_query("q1", [_MIRROR, _MIRROR_B])
+            fetch_one_query("q2", [_MIRROR, _MIRROR_B])
+        assert hits == [_MIRROR, _MIRROR_B, _MIRROR_B]
+        mock_sleep.assert_not_called()
+
+    def test_status_429_starts_cooldown(self):
+        client = httpx2.Client(transport=httpx2.MockTransport(lambda _req: httpx2.Response(429)))
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: client}),
+            patch.dict("tiny_osm._transport._COOLDOWN_UNTIL", clear=True),
+        ):
+            _overpass_pause(_MIRROR)
+            assert _COOLDOWN_UNTIL[_MIRROR] - time.monotonic() > 29
+
+    def test_waits_out_cooldown_when_only_mirror(self):
+        hits: list[str] = []
+        until = time.monotonic() + 30
+        with (
+            self._clients(hits),
+            patch.dict("tiny_osm._transport._COOLDOWN_UNTIL", {_MIRROR_B: until}, clear=True),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
+            assert fetch_one_query("q", [_MIRROR_B]) == {"elements": []}
+        (waited,), _ = mock_sleep.call_args
+        assert 29 < waited <= 30
