@@ -188,6 +188,8 @@ lint.per-file-ignores."docs/examples/*.{py,ipynb}" = [
   "D100",
   # we have commented-out code in notebook headers
   "ERA001",
+  # notebooks print their results
+  "T201",
 ]
 lint.per-file-ignores."scripts/*.py" = [ "INP001" ]
 lint.per-file-ignores."tests/*.py" = [
