@@ -221,19 +221,22 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 ### D-16: An opt-in answer cache on disk
 
-- **Status:** accepted, 2026-12-10.
+- **Status:** accepted, 2026-12-10; key amended 2026-12-11.
 - **Decision:** `fetch(..., cache_dir=...)`, or the `TINY_OSM_CACHE_DIR` environment
     variable when the argument is absent, keeps each query's complete answer as
-    `<sha256 of the query>.json` in that directory, written through a temporary file and
-    renamed into place. A later identical query reads the file and sends no request. An
-    unreadable file, or one without an `elements` list, is logged and fetched again.
-    Entries never expire. Without either setting nothing is cached.
+    `<sha256 of the sorted server list and the query>.json` in that directory, written
+    through a temporary file and renamed into place. A later identical query to the same
+    servers, in any order, reads the file and sends no request. An unreadable file, or
+    one without an `elements` list, is logged and fetched again. Entries never expire.
+    Without either setting nothing is cached.
 - **Why:** Reruns in CI, notebooks, and Lambda repeat the same queries, and every repeat
     spends a slot on a shared server (D-07). The query text holds the bounding box,
-    filter, node choice, and date, so it alone identifies the answer; the mirror does
-    not.
-- **Rejected:** an expiry time, which needs a staleness rule nobody has asked for; the
-    `date` setting (D-15) makes an entry that cannot go stale.
+    filter, node choice, and date. The servers belong in the key because a regional
+    server answers outside its extract with a valid empty answer (D-05): keyed on the
+    query alone, that empty answer would survive a switch to a global server.
+- **Rejected:** keying on the query alone, which serves one server's answer after the
+    caller has chosen others; an expiry time, which needs a staleness rule nobody has
+    asked for; the `date` setting (D-15) makes an entry that cannot go stale.
 - **Limits:** An undated entry keeps the OSM state of the day it was fetched until the
     caller deletes it.
 

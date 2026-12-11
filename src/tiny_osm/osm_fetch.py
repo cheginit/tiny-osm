@@ -93,8 +93,8 @@ def fetch(
         Defaults to the current data.  History queries run slower on the
         servers.
     cache_dir : str or path-like, optional
-        Directory that keeps each query's answer, so a repeated query skips the
-        servers.  Defaults to the ``TINY_OSM_CACHE_DIR`` environment variable
+        Directory that keeps each query's answer, so a repeated query to the
+        same servers skips them; a different ``servers`` list fetches again.  Defaults to the ``TINY_OSM_CACHE_DIR`` environment variable
         when it is set, otherwise no cache.  Entries never expire: pair the
         cache with ``date`` for answers that cannot go stale, or delete the
         directory to refresh it.
@@ -148,7 +148,8 @@ def fetch(
 
     responses = []
     for query in queries:
-        data = None if cache is None else _cache.load(cache, query)
+        cache_key = _cache.key(servers, query)
+        data = None if cache is None else _cache.load(cache, cache_key)
         if data is None:
             try:
                 data = fetch_one_query(query, servers)
@@ -157,7 +158,7 @@ def fetch(
                     str(exc).partition("\n")[0].strip() or type(exc).__name__
                 ) from exc
             if cache is not None:
-                _cache.save(cache, query, data)
+                _cache.save(cache, cache_key, data)
         responses.append(data)
 
     return elements_to_features(responses)

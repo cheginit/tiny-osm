@@ -80,9 +80,10 @@ highways_2020 = tiny_osm.fetch(*bbox, osm_filter=tiny_osm.OSMFilters.HIGHWAY, da
 highways = tiny_osm.fetch(*bbox, osm_filter=tiny_osm.OSMFilters.HIGHWAY, cache_dir="osm-cache")
 ```
 
-`TINY_OSM_CACHE_DIR` sets the cache directory when `cache_dir` is not given. Pair the
-cache with `date` for answers that cannot go stale, or delete the directory to refresh
-it.
+`TINY_OSM_CACHE_DIR` sets the cache directory when `cache_dir` is not given. An entry
+answers the same query to the same servers, in any order, so a different `servers` list
+fetches again. Pair the cache with `date` for answers that cannot go stale, or delete
+the directory to refresh it.
 
 ### Filters
 
