@@ -305,7 +305,56 @@ def _ring_holds(outer: list[list[float]], inner: list[list[float]]) -> bool:
     return bool(off_edge) and all(_ring_contains_point(outer, p) for p in off_edge)
 
 
-def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:  # noqa: C901
+def _edge(a: list[float], b: list[float]) -> frozenset[tuple[float, float]]:
+    return frozenset(((a[0], a[1]), (b[0], b[1])))
+
+
+def _cut_shared_edges(
+    outer: list[list[float]], inner: list[list[float]]
+) -> list[list[list[float]]] | None:
+    """Rings of *outer* minus *inner* when they share an edge, else ``None``.
+
+    A hole on its shell's boundary is an invalid polygon, so the shared edges cancel
+    and the remaining edges of both rings re-stitch into the shell's new boundary.
+    """
+    shared = {_edge(a, b) for a, b in pairwise(outer)} & {_edge(a, b) for a, b in pairwise(inner)}
+    if not shared:
+        return None
+    segments = [
+        [a, b] for ring in (outer, inner) for a, b in pairwise(ring) if _edge(a, b) not in shared
+    ]
+    return _assemble_rings(segments)
+
+
+def _build_polygons(
+    outer_rings: list[list[list[float]]], inner_rings: list[list[list[float]]], relation_id: int
+) -> list[list[list[list[float]]]]:
+    """Give each inner ring to the innermost outer ring that holds it."""
+    # Smallest shell first, so a hole goes to the innermost shell around it (a pond on
+    # an island in a lake). An island whose shell is the lake's hole holds no vertex of
+    # that hole strictly inside, so the hole passes on to the lake.
+    outers = sorted(outer_rings, key=_ring_area)
+    holes: list[list[list[float]]] = []
+    for inner in inner_rings:
+        idx = next((i for i, outer in enumerate(outers) if _ring_holds(outer, inner)), None)
+        pieces = None if idx is None else _cut_shared_edges(outers[idx], inner)
+        if idx is None or pieces is None:
+            holes.append(inner)
+        else:
+            outers[idx : idx + 1] = pieces
+    outers.sort(key=_ring_area)
+
+    polygons = [[ring] for ring in outers]
+    for inner in holes:
+        idx = next((i for i, outer in enumerate(outers) if _ring_holds(outer, inner)), None)
+        if idx is None:
+            logger.debug(f"relation {relation_id}: inner ring lies in no outer ring")
+        else:
+            polygons[idx].append(inner)
+    return polygons
+
+
+def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
     tags = relation.get("tags") or {}
     if tags.get("type") != "multipolygon":
         return None  # only multipolygon relations produce geometries here
@@ -331,20 +380,9 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:  # 
     outer_rings = _assemble_rings(ways["outer"])
     if not outer_rings:
         return None
-    inner_rings = _assemble_rings(ways["inner"])
-
-    # Smallest shell first, so a hole goes to the innermost shell around it (a pond on
-    # an island in a lake). An island whose shell is the lake's hole holds no vertex of
-    # that hole strictly inside, so the hole passes on to the lake.
-    outer_rings.sort(key=_ring_area)
-    polygons: list[list[list[list[float]]]] = [[ring] for ring in outer_rings]
-    for inner in inner_rings:
-        idx = next((i for i, outer in enumerate(outer_rings) if _ring_holds(outer, inner)), None)
-        if idx is None:
-            logger.debug(f"relation {relation['id']}: inner ring lies in no outer ring")
-        else:
-            polygons[idx].append(inner)
-
+    polygons = _build_polygons(outer_rings, _assemble_rings(ways["inner"]), relation["id"])
+    if not polygons:
+        return None
     if len(polygons) == 1:
         return _make_feature(
             "relation",
