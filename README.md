@@ -102,7 +102,9 @@ nodes, which is how most shops, restaurants, and other points of interest are ma
     come back from more than one tile.
 - Tries the next Overpass mirror when one is busy or down, refuses the query, or answers
     with an error page or a JSON error. After a 429 it leaves that mirror alone for 30
-    s, and after three failed rounds it raises `tiny_osm.OverpassError`.
+    s, and after three failed rounds it raises `tiny_osm.OverpassError`, whose message
+    ends with the last failure. A query a mirror rejects as malformed (HTTP 400) raises
+    at once.
 - Assembles multipolygon relations: stitches rings from their member ways, splits a ring
     that passes through a vertex twice, puts each hole in the innermost shell around it,
     and cuts a hole that shares an edge with its shell into the shell.

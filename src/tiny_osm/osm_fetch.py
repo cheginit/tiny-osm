@@ -155,7 +155,9 @@ def fetch(
             try:
                 data = fetch_one_query(query, servers)
             except Exception as exc:
-                raise OverpassError from exc
+                raise OverpassError(
+                    str(exc).partition("\n")[0].strip() or type(exc).__name__
+                ) from exc
             if cache is not None:
                 _cache.save(cache, query, data)
         responses.append(data)

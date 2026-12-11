@@ -157,6 +157,8 @@ class TestFetchAcrossTiles:
     def test_server_failure_raises_overpass_error(self):
         with (
             self._clients(lambda _req: httpx2.Response(400)),
-            pytest.raises(tiny_osm.OverpassError),
+            pytest.raises(
+                tiny_osm.OverpassError, match="Last failure: Client error '400 Bad Request'"
+            ),
         ):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[_MIRROR])
