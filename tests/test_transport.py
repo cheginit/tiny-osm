@@ -64,6 +64,15 @@ class TestOverpassPause:
             _overpass_pause(_MIRROR)
             mock_sleep.assert_called_once_with(7.0)
 
+    def test_announced_slot_wait_is_capped(self):
+        status = "Rate limit: 2\nSlot available after: 2026-01-01T00:00:00Z, in 86400 seconds."
+        with (
+            self._patch_client_get(return_value=_mock_status(status)),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+        ):
+            _overpass_pause(_MIRROR)
+        mock_sleep.assert_called_once_with(60)
+
     def test_returns_immediately_on_status_error(self):
         with (
             self._patch_client_get(side_effect=httpx2.ConnectError("unreachable")),
