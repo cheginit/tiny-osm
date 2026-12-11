@@ -179,6 +179,21 @@ class TestWayToFeature:
 
 
 # ---------------------------------------------------------------------------
+# _relation_to_feature - multipolygon assembly end-to-end
+# ---------------------------------------------------------------------------
+
+
+def _member(role: str, coords: list[tuple[float, float]], *, ref: int = 0) -> dict:
+    """Multipolygon relation member with inline geometry (as from `out geom;`)."""
+    return {
+        "type": "way",
+        "ref": ref,
+        "role": role,
+        "geometry": [{"lat": lat, "lon": lon} for lon, lat in coords],
+    }
+
+
+# ---------------------------------------------------------------------------
 # _assemble_rings - multipolygon ring stitching
 # ---------------------------------------------------------------------------
 
@@ -186,13 +201,13 @@ class TestWayToFeature:
 class TestAssembleRings:
     def test_already_closed_ring_passes_through(self):
         ring = [[0, 0], [1, 0], [1, 1], [0, 0]]
-        assert _assemble_rings([ring]) == [ring]
+        assert _assemble_rings([ring])[0] == [ring]
 
     def test_two_fragments_forward_stitch(self):
         # Two half-rings that share endpoints: (0,0)->(1,0)->(1,1) and (1,1)->(0,1)->(0,0)
         a = [[0, 0], [1, 0], [1, 1]]
         b = [[1, 1], [0, 1], [0, 0]]
-        rings = _assemble_rings([a, b])
+        rings = _assemble_rings([a, b])[0]
         assert len(rings) == 1
         assert rings[0][0] == rings[0][-1] == [0, 0]
         assert len(rings[0]) == 5
@@ -201,7 +216,7 @@ class TestAssembleRings:
         # b starts at the wrong end and needs to be reversed
         a = [[0, 0], [1, 0], [1, 1]]
         b_reversed = [[0, 0], [0, 1], [1, 1]]  # needs reversal to chain onto a
-        rings = _assemble_rings([a, b_reversed])
+        rings = _assemble_rings([a, b_reversed])[0]
         assert rings == [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]
 
     def test_four_fragments_close_square(self):
@@ -209,14 +224,14 @@ class TestAssembleRings:
         b = [[1, 0], [1, 1]]
         c = [[1, 1], [0, 1]]
         d = [[0, 1], [0, 0]]
-        rings = _assemble_rings([a, b, c, d])
+        rings = _assemble_rings([a, b, c, d])[0]
         assert rings == [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]
 
     def test_fragments_listed_out_of_order_close(self):
         a = [[1, 0], [1, 1], [0, 1]]
         b = [[0, 0], [1, 0]]  # touches a's head
         c = [[0, 1], [0, 0]]
-        rings = _assemble_rings([a, b, c])
+        rings = _assemble_rings([a, b, c])[0]
         assert rings == [[[1, 0], [1, 1], [0, 1], [0, 0], [1, 0]]]
 
     def test_rings_sharing_a_vertex_stay_separate(self):
@@ -225,7 +240,7 @@ class TestAssembleRings:
         c = [[0, 0], [-1, 0], [-1, -1]]
         b = [[1, 1], [0, 1], [0, 0]]
         d = [[-1, -1], [0, -1], [0, 0]]
-        rings = _assemble_rings([a, c, b, d])
+        rings = _assemble_rings([a, c, b, d])[0]
         assert sorted(rings) == [
             [[0, 0], [-1, 0], [-1, -1], [0, -1], [0, 0]],
             [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
@@ -239,17 +254,25 @@ class TestAssembleRings:
         s = [[-1, -1], [0, -1], [0, 0]]
         q1 = [[0, 0], [1, 0]]
         q2 = [[1, 0], [1, 1]]
-        rings = _assemble_rings([p, r, s, q1, q2])
+        rings = _assemble_rings([p, r, s, q1, q2])[0]
         assert len(rings) == 2
         assert all(len(ring) == 5 and ring[0] == ring[-1] for ring in rings)
         assert all(len({tuple(pt) for pt in ring}) == 4 for ring in rings)
 
     def test_closed_way_through_a_vertex_twice_is_split(self):
         figure8 = [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [1, 2], [1, 1], [0, 1], [0, 0]]
-        assert sorted(_assemble_rings([figure8])) == [
+        assert sorted(_assemble_rings([figure8])[0]) == [
             [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
             [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]],
         ]
+
+    def test_loop_nested_in_its_sibling_becomes_a_hole(self):
+        way = [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0), (1, 2), (2, 1), (0, 0)]
+        rel = {"type": "relation", "id": 2, "tags": {"type": "multipolygon"}}
+        feat = _relation_to_feature({**rel, "members": [_member("outer", way)]})
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
+        assert [_ring_area(r) for r in feat["geometry"]["coordinates"]] == [16, 1.5]
 
     @pytest.mark.parametrize("scale", [1e-7, 1e-5, 1.0])
     def test_ring_area_holds_at_centimeter_scale(self, scale):
@@ -260,17 +283,17 @@ class TestAssembleRings:
         assert _ring_area([[x, y], b, c, [x, y]]) == pytest.approx(expected, rel=1e-9, abs=0)
 
     def test_back_and_forth_fragments_make_no_ring(self):
-        assert _assemble_rings([[[0, 0], [1, 0]], [[1, 0], [0, 0]]]) == []
+        assert _assemble_rings([[[0, 0], [1, 0]], [[1, 0], [0, 0]]])[0] == []
 
     def test_dangling_fragment_is_dropped(self):
         # Single unclosable segment produces no ring
         a = [[0, 0], [1, 0]]
-        assert _assemble_rings([a]) == []
+        assert _assemble_rings([a])[0] == []
 
     def test_two_disjoint_rings(self):
         ring1 = [[0, 0], [1, 0], [1, 1], [0, 0]]
         ring2 = [[10, 10], [11, 10], [11, 11], [10, 10]]
-        rings = _assemble_rings([ring1, ring2])
+        rings = _assemble_rings([ring1, ring2])[0]
         assert len(rings) == 2
 
 
@@ -291,21 +314,6 @@ class TestRingContainsPoint:
 
     def test_point_far_outside(self):
         assert not _ring_contains_point(self._square(), [-5, -5])
-
-
-# ---------------------------------------------------------------------------
-# _relation_to_feature - multipolygon assembly end-to-end
-# ---------------------------------------------------------------------------
-
-
-def _member(role: str, coords: list[tuple[float, float]], *, ref: int = 0) -> dict:
-    """Multipolygon relation member with inline geometry (as from `out geom;`)."""
-    return {
-        "type": "way",
-        "ref": ref,
-        "role": role,
-        "geometry": [{"lat": lat, "lon": lon} for lon, lat in coords],
-    }
 
 
 class TestRelationToFeature:

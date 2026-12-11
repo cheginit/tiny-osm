@@ -230,43 +230,6 @@ def _split_at_repeats(ring: list[list[float]]) -> list[list[list[float]]]:
     return loops
 
 
-def _assemble_rings(ways: list[list[list[float]]]) -> list[list[list[float]]]:
-    """Stitch a list of way coordinate sequences into closed rings.
-
-    Open ways are joined by shared endpoints, preferring a way that closes the chain,
-    then one at its tail, so rings that touch at a vertex stay apart.  A closed way or
-    chain that passes through a vertex twice is split there.  Fragments that cannot be
-    closed are logged and dropped.
-    """
-    closed: list[list[list[float]]] = []
-    remaining: list[list[list[float]]] = []
-    for way in ways:
-        if len(way) < 2:
-            continue
-        if _is_closed(way):
-            closed.extend(ring for ring in _split_at_repeats(way) if _is_closed(ring))
-        else:
-            remaining.append(way)
-
-    while remaining:
-        chain = list(remaining.pop(0))
-        while chain[0] != chain[-1] and (i := _next_way(remaining, chain)) is not None:
-            way = remaining.pop(i)
-            if way[0] == chain[-1]:
-                chain.extend(way[1:])
-            elif way[-1] == chain[-1]:
-                chain.extend(reversed(way[:-1]))
-            elif way[-1] == chain[0]:
-                chain = list(way) + chain[1:]
-            else:
-                chain = list(reversed(way)) + chain[1:]
-        if chain[0] == chain[-1]:
-            closed.extend(ring for ring in _split_at_repeats(chain) if _is_closed(ring))
-        else:
-            logger.debug(f"multipolygon fragment with {len(chain)} points could not close")
-    return closed
-
-
 def _ring_contains_point(ring: list[list[float]], point: list[float]) -> bool:
     """Ray-casting point-in-ring test.  Input ring is assumed closed."""
     x, y = point
@@ -280,11 +243,6 @@ def _ring_contains_point(ring: list[list[float]], point: list[float]) -> bool:
             inside = not inside
         j = i
     return inside
-
-
-def _ring_area(ring: list[list[float]]) -> float:
-    """Absolute shoelace area of a closed ring."""
-    return abs(_signed_area(ring))
 
 
 def _on_ring(ring: list[list[float]], point: list[float]) -> bool:
@@ -310,6 +268,62 @@ def _ring_holds(outer: list[list[float]], inner: list[list[float]]) -> bool:
     return bool(off_edge) and all(_ring_contains_point(outer, p) for p in off_edge)
 
 
+def _add_loops(
+    chain: list[list[float]], rings: list[list[list[float]]], nested: list[list[list[float]]]
+) -> None:
+    """Split closed *chain* at repeated vertices; a loop inside a sibling loop goes to *nested*."""
+    loops = [ring for ring in _split_at_repeats(chain) if _is_closed(ring)]
+    for ring in loops:
+        inside = any(other is not ring and _ring_holds(other, ring) for other in loops)
+        (nested if inside else rings).append(ring)
+
+
+def _assemble_rings(
+    ways: list[list[list[float]]],
+) -> tuple[list[list[list[float]]], list[list[list[float]]]]:
+    """Stitch a list of way coordinate sequences into closed rings.
+
+    Open ways are joined by shared endpoints, preferring a way that closes the chain,
+    then one at its tail, so rings that touch at a vertex stay apart.  A closed way or
+    chain that passes through a vertex twice is split there, and a loop that lies inside
+    another loop of the same chain comes back in the second list: it bounds the opposite
+    side (a hole in a shell).  Fragments that cannot be closed are logged and dropped.
+    """
+    closed: list[list[list[float]]] = []
+    nested: list[list[list[float]]] = []
+    remaining: list[list[list[float]]] = []
+    for way in ways:
+        if len(way) < 2:
+            continue
+        if _is_closed(way):
+            _add_loops(way, closed, nested)
+        else:
+            remaining.append(way)
+
+    while remaining:
+        chain = list(remaining.pop(0))
+        while chain[0] != chain[-1] and (i := _next_way(remaining, chain)) is not None:
+            way = remaining.pop(i)
+            if way[0] == chain[-1]:
+                chain.extend(way[1:])
+            elif way[-1] == chain[-1]:
+                chain.extend(reversed(way[:-1]))
+            elif way[-1] == chain[0]:
+                chain = list(way) + chain[1:]
+            else:
+                chain = list(reversed(way)) + chain[1:]
+        if chain[0] == chain[-1]:
+            _add_loops(chain, closed, nested)
+        else:
+            logger.debug(f"multipolygon fragment with {len(chain)} points could not close")
+    return closed, nested
+
+
+def _ring_area(ring: list[list[float]]) -> float:
+    """Absolute shoelace area of a closed ring."""
+    return abs(_signed_area(ring))
+
+
 def _edge(a: list[float], b: list[float]) -> frozenset[tuple[float, float]]:
     return frozenset(((a[0], a[1]), (b[0], b[1])))
 
@@ -328,7 +342,8 @@ def _cut_shared_edges(
     segments = [
         [a, b] for ring in (outer, inner) for a, b in pairwise(ring) if _edge(a, b) not in shared
     ]
-    return _assemble_rings(segments)
+    rings, nested = _assemble_rings(segments)
+    return None if nested else rings
 
 
 def _build_polygons(
@@ -382,12 +397,15 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    outer_rings = _assemble_rings(ways["outer"])
+    outer_rings, outer_nested = _assemble_rings(ways["outer"])
+    inner_rings, inner_nested = _assemble_rings(ways["inner"])
+    # A loop nested in a sibling loop of the same way bounds the other side.
+    outer_rings += inner_nested
+    inner_rings += outer_nested
     if not outer_rings:
         return None
     polygons = [
-        _wound(rings)
-        for rings in _build_polygons(outer_rings, _assemble_rings(ways["inner"]), relation["id"])
+        _wound(rings) for rings in _build_polygons(outer_rings, inner_rings, relation["id"])
     ]
     if not polygons:
         return None
