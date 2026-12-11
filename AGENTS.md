@@ -60,8 +60,8 @@ One-line summaries of the decisions any code change can break. The IDs point int
 
 Install [pixi](https://pixi.sh) and run everything through it; each environment is
 created on first use. Never call bare `pytest`, `python`, or `pyright`. The environments
-install on Linux with glibc 2.39 or newer (Ubuntu 24.04 and later), on macOS 14 or newer
-with Apple Silicon, and on 64-bit Windows.
+install on Linux with glibc 2.28 or newer (pixi's default), on macOS 14 or newer with
+Apple Silicon, and on 64-bit Windows.
 
 | Task                       | Command                             |
 | -------------------------- | ----------------------------------- |

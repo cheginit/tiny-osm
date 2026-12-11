@@ -148,17 +148,18 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 ### D-10: PyPI packages and wheels only
 
-- **Status:** accepted, 2026-12-10.
+- **Status:** accepted, 2026-12-10; Linux floor dropped 2026-12-11.
 - **Decision:** Python packages come from PyPI; `[tool.pixi.dependencies]` holds only
     system libraries. `pixi.lock` pins no sdist outside `ALLOWED` in
-    `scripts/lock_sdists.py`, which `pixi r lint` runs. The platform floors are glibc
-    2.39 on Linux and macOS 14 on Apple Silicon, and Intel macOS is not a platform.
+    `scripts/lock_sdists.py`, which `pixi r lint` runs. The platform floor is macOS 14
+    on Apple Silicon; Linux uses pixi's default glibc 2.28, and Intel macOS is not a
+    platform.
 - **Why:** pyproj 3.8.0 ships macOS wheels from macOS 14 (arm64) and 15 (x86_64), and
-    turbohtml 1.16.5 ships no Intel macOS wheel. The glibc 2.39 floor was set for
-    orjson's Python 3.15 Linux wheel; with orjson gone, no check yet shows whether
-    another package still needs it. Below those floors pixi builds the sdist, which
-    needs a toolchain the user may lack.
-- **Limits:** The environments do not install on Ubuntu 22.04, RHEL 9, or Intel Macs.
+    turbohtml 1.16.5 ships no Intel macOS wheel. A glibc 2.39 floor existed only for
+    orjson's Python 3.15 Linux wheel; with orjson gone, the lock at glibc 2.28 pins no
+    sdist. Below those floors pixi builds the sdist, which needs a toolchain the user
+    may lack.
+- **Limits:** The environments do not install on Intel Macs.
 
 ### D-11: One module owns HTTP
 
