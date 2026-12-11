@@ -32,6 +32,10 @@ def _fetch_or_skip(*args: object, **kwargs: object) -> dict[str, Any]:
     try:
         return tiny_osm.fetch(*args, **kwargs)  # type: ignore[arg-type]
     except tiny_osm.OverpassError as exc:
+        # A 4xx other than a refusal or 429 is a bug in tiny-osm, not an outage.
+        status = getattr(getattr(exc.__cause__, "response", None), "status_code", None)
+        if status is not None and 400 <= status < 500 and status not in (403, 406, 429):
+            raise
         pytest.skip(f"Overpass API unavailable: {exc}")
 
 

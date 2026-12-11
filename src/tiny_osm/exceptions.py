@@ -6,10 +6,14 @@ __all__ = ["OverpassError", "ValidationError"]
 
 
 class OverpassError(RuntimeError):
-    """Raised when all Overpass API mirrors fail to return a response."""
+    """Raised when no Overpass API mirror returns a usable answer.
 
-    def __init__(self) -> None:
-        super().__init__("All Overpass mirrors failed.")
+    The message ends with the last failure, such as the HTTP status of a rejected query.
+    """
+
+    def __init__(self, detail: str | None = None) -> None:
+        msg = "All Overpass mirrors failed."
+        super().__init__(msg if detail is None else f"{msg} Last failure: {detail}")
 
 
 class ValidationError(ValueError):
