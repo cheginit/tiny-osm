@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import json
 import os
 import re
 import time
@@ -14,11 +15,6 @@ from collections.abc import Sequence
 from typing import Any
 
 import httpx2
-
-try:
-    from orjson import loads as _json_loads  # pyright: ignore[reportMissingImports]
-except ImportError:
-    from json import loads as _json_loads
 
 from tiny_osm._logging import logger
 from tiny_osm._query import OVERPASS_SERVER_TIMEOUT
@@ -230,8 +226,8 @@ def _json_error(data: Any) -> str | None:
 def _read_answer(resp: httpx2.Response) -> tuple[Any, str | None]:
     """Return a 200 answer's decoded JSON and the error it reports, ``None`` when complete."""
     try:
-        data = _json_loads(resp.content)
-    except ValueError:  # JSONDecodeError from json and orjson
+        data = json.loads(resp.content)
+    except ValueError:  # JSONDecodeError
         return None, _overpass_error_line(resp.text)
     return data, _json_error(data)
 

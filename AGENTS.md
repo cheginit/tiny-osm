@@ -32,7 +32,8 @@ alternatives.
 One-line summaries of the decisions any code change can break. The IDs point into
 `docs/design.md`.
 
-- `httpx2` is the one runtime dependency; `orjson` is used when installed (D-01).
+- `httpx2` is the one runtime dependency; responses decode with the standard library's
+    `json` (D-01).
 - `src/tiny_osm/_transport.py` is the only module that imports `httpx2` (D-11).
 - An invalid bounding box, `servers` list, or `date` raises `ValidationError`, a
     `ValueError`, before any request (D-12, D-15).

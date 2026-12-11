@@ -48,9 +48,6 @@ Or with conda/pixi:
 pixi add tiny-osm
 ```
 
-> **Tip:** If [`orjson`](https://github.com/ijl/orjson) is installed, `tiny-osm` uses it
-> automatically for faster JSON parsing of Overpass API responses.
-
 ## Usage
 
 ```python
