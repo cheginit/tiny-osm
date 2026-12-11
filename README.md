@@ -93,8 +93,11 @@ it.
 | `OSMFilters.WATER_BODY` | Closed water features: ponds, lakes, reservoirs, detention/retention basins |
 | any string              | Raw Overpass QL tag-filter (e.g. `'["amenity"="restaurant"]'`)              |
 
-Each filter queries ways and relations. Pass `include_nodes=True` to also get tagged
-nodes, which is how most shops, restaurants, and other points of interest are mapped.
+Each filter queries ways and relations. Only `type=multipolygon` and `type=boundary`
+relations become features; routes, waterway relations, and other types are dropped, so a
+filter that matches only such relations returns an empty collection. Pass
+`include_nodes=True` to also get tagged nodes, which is how most shops, restaurants, and
+other points of interest are mapped.
 
 ### What it handles
 
@@ -105,9 +108,9 @@ nodes, which is how most shops, restaurants, and other points of interest are ma
     s, and after three failed rounds it raises `tiny_osm.OverpassError`, whose message
     ends with the last failure. A query a mirror rejects as malformed (HTTP 400) raises
     at once.
-- Assembles multipolygon relations: stitches rings from their member ways, splits a ring
-    that passes through a vertex twice, puts each hole in the innermost shell around it,
-    and cuts a hole that shares an edge with its shell into the shell.
+- Assembles multipolygon and boundary relations: stitches rings from their member ways,
+    splits a ring that passes through a vertex twice, puts each hole in the innermost
+    shell around it, and cuts a hole that shares an edge with its shell into the shell.
 - Winds rings as RFC 7946 asks (shells counterclockwise, holes clockwise) and applies
     the OSM polygon-features rules (area=yes/no, coastline exceptions, etc.) to closed
     ways.
