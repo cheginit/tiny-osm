@@ -2,10 +2,11 @@
 
 Example:
 -------
->>> from tiny_osm import configure_logger, logger
+>>> import logging
+>>> from tiny_osm import configure_logger
 >>> configure_logger(verbose=True)          # console shows DEBUG+
 >>> configure_logger(file="run.log")        # also log to file
->>> logger.info("Starting pipeline")
+>>> logging.getLogger("tiny_osm").info("Starting pipeline")
 """
 
 from __future__ import annotations

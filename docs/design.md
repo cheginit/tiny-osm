@@ -92,8 +92,9 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     applies, and without that, overpass-api.de then overpass.private.coffee. An empty
     list raises `ValueError`.
 - **Why:** On 2026-12-10 both defaults failed (overpass-api.de at capacity,
-    overpass.private.coffee with its database down) while maps.vk.com and the North
-    America server at ovp.dresel.systems answered, and callers had no way to switch.
+    overpass.private.coffee with its database down) while VK Maps (maps.mail.ru) and the
+    North America server at ovp.dresel.systems answered, and callers had no way to
+    switch.
 - **Rejected:** a hard-coded list.
 - **Limits:** A regional server answers a query outside its extract with valid, empty
     JSON, so the failover of D-06 never moves past it.
