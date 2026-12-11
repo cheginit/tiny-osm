@@ -269,7 +269,17 @@ def _ring_contains_point(ring: list[list[float]], point: list[float]) -> bool:
 
 def _ring_area(ring: list[list[float]]) -> float:
     """Absolute shoelace area of a closed ring."""
-    return abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in pairwise(ring))) / 2
+    # Relative to the first vertex: products of raw lon/lat cancel below ~1e-12 deg².
+    ox, oy = ring[0]
+    return (
+        abs(
+            sum(
+                (x0 - ox) * (y1 - oy) - (x1 - ox) * (y0 - oy)
+                for (x0, y0), (x1, y1) in pairwise(ring)
+            )
+        )
+        / 2
+    )
 
 
 def _on_ring(ring: list[list[float]], point: list[float]) -> bool:

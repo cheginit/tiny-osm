@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tiny_osm._geojson import (
     _assemble_rings,
     _is_area,
     _is_closed,
     _node_to_feature,
     _relation_to_feature,
+    _ring_area,
     _ring_contains_point,
     _way_to_feature,
     elements_to_features,
@@ -236,6 +239,14 @@ class TestAssembleRings:
             [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
             [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]],
         ]
+
+    @pytest.mark.parametrize("scale", [1e-7, 1e-5, 1.0])
+    def test_ring_area_holds_at_centimeter_scale(self, scale):
+        x, y = -97.123456789, 30.987654321
+        b, c = [x + 1.0 * scale, y + 0.3 * scale], [x + 0.2 * scale, y + 0.9 * scale]
+        (ax, ay), (bx, by) = [b[0] - x, b[1] - y], [c[0] - x, c[1] - y]
+        expected = abs(ax * by - ay * bx) / 2
+        assert _ring_area([[x, y], b, c, [x, y]]) == pytest.approx(expected, rel=1e-9, abs=0)
 
     def test_back_and_forth_fragments_make_no_ring(self):
         assert _assemble_rings([[[0, 0], [1, 0]], [[1, 0], [0, 0]]]) == []
