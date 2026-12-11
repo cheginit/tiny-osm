@@ -9,6 +9,7 @@ import pytest
 
 import tiny_osm
 from tiny_osm._query import (
+    _MAX_QUERY_AREA_M2,
     _bbox_area_m2,
     build_overpass_query,
     overpass_date,
@@ -81,6 +82,21 @@ class TestSubdivideBbox:
         ys = [*bottoms, max(t[3] for t in tiles)]
         grid = {(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(n) for j in range(n)}
         assert set(tiles) == grid
+
+    @pytest.mark.parametrize("bbox", [(0.0, 0.0, 2.0, 60.0), (10.0, -70.0, 12.0, 5.0)])
+    def test_every_tile_within_the_area_cap(self, bbox):
+        radius = 111_320.0 * 180 / math.pi  # sphere matching the 111,320 m degree
+
+        def sphere_area(left, bottom, right, top):
+            lat = math.sin(math.radians(top)) - math.sin(math.radians(bottom))
+            return radius**2 * math.radians(right - left) * lat
+
+        assert max(sphere_area(*t) for t in subdivide_bbox(*bbox)) <= _MAX_QUERY_AREA_M2
+
+    def test_tiles_end_on_the_bbox_edges(self):
+        tiles = subdivide_bbox(-180.0, -60.0, 180.0, 60.0)
+        assert max(t[2] for t in tiles) == 180.0
+        assert max(t[3] for t in tiles) == 60.0
 
 
 class TestBuildOverpassQuery:

@@ -76,8 +76,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 - **Status:** accepted.
 - **Decision:** A bounding box larger than 2,500 km² (by an equirectangular area
-    estimate) splits into an n by n grid of tiles. Each tile and tag filter is one
-    query, and the answers merge and deduplicate by `(type, id)` before assembly.
+    estimate that takes the box's width at its latitude nearest the equator, so no tile
+    exceeds the cap) splits into an n by n grid of tiles that ends on the box's own
+    edges. Each tile and tag filter is one query, and the answers merge and deduplicate
+    by `(type, id)` before assembly.
 - **Why:** Large Overpass queries hit the server's memory and time limits; a way that
     crosses a tile edge comes back from both tiles.
 
