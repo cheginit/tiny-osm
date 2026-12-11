@@ -40,57 +40,67 @@ __all__ = ["elements_to_features"]
 # Tag heuristics
 # ---------------------------------------------------------------------------
 
-# Keys whose presence on a closed way marks it as an area (polygon).
-# Derived from the OSM wiki Polygon Features table, restricted to the tags
-# tiny-osm can plausibly return.  Tags not in this set default to "line",
-# so a closed road without ``area=yes`` stays a LineString.
-_AREA_KEYS: frozenset[str] = frozenset(
-    {
-        "amenity",
-        "basin",
-        "boundary",
-        "building",
-        "landuse",
-        "leisure",
-        "natural",
-        "place",
-        "water",
-        "waterway",  # e.g. waterway=riverbank, waterway=dock - closed = polygon
-    }
-)
-
-# ``natural`` values that stay as linestrings even when closed.
-_NATURAL_LINE_VALUES: frozenset[str] = frozenset({"coastline", "cliff", "ridge", "tree_row"})
-
-# ``waterway`` values that stay as linestrings even when closed.
-_WATERWAY_LINE_VALUES: frozenset[str] = frozenset(
-    {"river", "stream", "canal", "drain", "ditch", "brook", "tidal_channel"}
-)
+# How each key marks a closed way as an area: every value ("all"), only the listed values
+# ("whitelist"), or every value but the listed ones ("blacklist"). From the
+# polygon-features table that Overpass turbo and osmtogeojson use
+# (github.com/tyrasd/osm-polygon-features), plus ``water`` and ``basin``, which tag water
+# areas without ``natural`` or ``landuse``.
+_POLYGON_RULES: dict[str, tuple[str, frozenset[str]]] = {
+    **dict.fromkeys(
+        (
+            "amenity",
+            "area",
+            "area:highway",
+            "basin",
+            "boundary",
+            "building",
+            "building:part",
+            "craft",
+            "golf",
+            "historic",
+            "indoor",
+            "landuse",
+            "leisure",
+            "military",
+            "office",
+            "place",
+            "public_transport",
+            "ruins",
+            "shop",
+            "tourism",
+            "water",
+        ),
+        ("all", frozenset()),
+    ),
+    "aeroway": ("blacklist", frozenset({"taxiway"})),
+    "barrier": (
+        "whitelist",
+        frozenset({"city_wall", "ditch", "hedge", "retaining_wall", "wall", "spikes"}),
+    ),
+    "highway": ("whitelist", frozenset({"services", "rest_area", "escape", "elevator"})),
+    "man_made": ("blacklist", frozenset({"cutline", "embankment", "pipeline"})),
+    "natural": ("blacklist", frozenset({"coastline", "cliff", "ridge", "arete", "tree_row"})),
+    "power": ("whitelist", frozenset({"plant", "substation", "generator", "transformer"})),
+    "railway": ("whitelist", frozenset({"station", "turntable", "roundhouse", "platform"})),
+    "waterway": ("whitelist", frozenset({"riverbank", "dock", "boatyard", "dam"})),
+}
 
 
 def _is_area(tags: dict[str, str]) -> bool:
     """Return ``True`` if a closed way's tags imply a polygon geometry.
 
-    Implements the Polygon Features rule tree:
-
-    1. ``area=yes`` → always polygon
-    2. ``area=no`` → always line
-    3. Any area-implying key present → polygon, except ``natural`` with a value in
-       ``coastline|cliff|ridge|tree_row`` and ``waterway`` with a value in
-       ``river|stream|canal|...``, which do not count
-    4. Otherwise → line
+    ``area=no`` makes it a line; otherwise any tag that ``_POLYGON_RULES`` counts makes
+    it a polygon, and a way with none stays a line.  A tag set to ``no`` counts for
+    nothing, as in osmtogeojson.
     """
-    area = tags.get("area")
-    if area == "yes":
-        return True
-    if area == "no":
+    if tags.get("area") == "no":
         return False
-    line_keys = {
-        key
-        for key, values in (("natural", _NATURAL_LINE_VALUES), ("waterway", _WATERWAY_LINE_VALUES))
-        if tags.get(key) in values
-    }
-    return any(k in tags for k in _AREA_KEYS - line_keys)
+    for key, value in tags.items():
+        if value != "no" and (rule := _POLYGON_RULES.get(key)) is not None:
+            kind, values = rule
+            if kind == "all" or (value in values) == (kind == "whitelist"):
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------

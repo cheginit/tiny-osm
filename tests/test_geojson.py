@@ -61,6 +61,39 @@ class TestIsArea:
     def test_empty_tags_is_line(self):
         assert not _is_area({})
 
+    @pytest.mark.parametrize(
+        "tags",
+        [
+            {"shop": "mall"},
+            {"tourism": "zoo"},
+            {"office": "company"},
+            {"historic": "castle"},
+            {"public_transport": "platform"},
+            {"aeroway": "apron"},
+            {"highway": "rest_area"},
+            {"man_made": "wastewater_plant"},
+            {"waterway": "dam"},
+        ],
+    )
+    def test_polygon_features_table_areas(self, tags):
+        assert _is_area(tags)
+
+    @pytest.mark.parametrize(
+        "tags",
+        [
+            {"aeroway": "taxiway"},
+            {"natural": "arete"},
+            {"man_made": "pipeline"},
+            {"waterway": "weir"},
+            {"barrier": "fence"},
+            {"shop": "mall", "area": "no"},
+            {"highway": "residential", "shop": "no"},
+            {"building": "no"},
+        ],
+    )
+    def test_polygon_features_table_lines(self, tags):
+        assert not _is_area(tags)
+
 
 # ---------------------------------------------------------------------------
 # _is_closed - ring closure detection
