@@ -108,9 +108,9 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     fails in a round, the query waits 55 s and tries again, for at most three rounds.
     From the second round on, each mirror's `/status` page is polled for a free slot
     first, for at most 60 s, and an announced slot is waited for for at most 60 s. A
-    mirror that answered 403 or 406 gets no more tries for that query, and when every
-    mirror has, the query fails without the round wait. Any other 4xx, such as a 400 for
-    a malformed query, raises at once.
+    mirror that answered 403 or 406, from `/interpreter` or `/status`, gets no more
+    tries for that query, and when every mirror has, the query fails without the round
+    wait. Any other 4xx, such as a 400 for a malformed query, raises at once.
 - **Why:** overpass-api.de's 504s come back in seconds, so trying another mirror beats
     waiting on the same one; a mirror with its database down answers 200 with an HTML
     page (L-01). A redirect, a 403, or a 406 (an agent ban) is about one mirror, and the

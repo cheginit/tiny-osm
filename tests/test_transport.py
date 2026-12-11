@@ -43,7 +43,7 @@ class TestOverpassPause:
             self._patch_client_get(return_value=_mock_status(status)),
             patch("tiny_osm._transport.time.sleep") as mock_sleep,
         ):
-            _overpass_pause(_MIRROR)  # must return without sleeping
+            _overpass_pause(_MIRROR, set())  # must return without sleeping
         mock_sleep.assert_not_called()
 
     def test_returns_immediately_for_zero_rate_limit(self):
@@ -52,7 +52,7 @@ class TestOverpassPause:
             self._patch_client_get(return_value=_mock_status(status)),
             patch("tiny_osm._transport.time.sleep") as mock_sleep,
         ):
-            _overpass_pause(_MIRROR)  # private.coffee pattern - no slot management
+            _overpass_pause(_MIRROR, set())  # private.coffee pattern - no slot management
         mock_sleep.assert_not_called()
 
     def test_waits_when_slot_line_says_slot_available_after(self):
@@ -61,7 +61,7 @@ class TestOverpassPause:
             self._patch_client_get(return_value=_mock_status(status)),
             patch("tiny_osm._transport.time.sleep") as mock_sleep,
         ):
-            _overpass_pause(_MIRROR)
+            _overpass_pause(_MIRROR, set())
             mock_sleep.assert_called_once_with(7.0)
 
     def test_announced_slot_wait_is_capped(self):
@@ -70,7 +70,7 @@ class TestOverpassPause:
             self._patch_client_get(return_value=_mock_status(status)),
             patch("tiny_osm._transport.time.sleep") as mock_sleep,
         ):
-            _overpass_pause(_MIRROR)
+            _overpass_pause(_MIRROR, set())
         mock_sleep.assert_called_once_with(60)
 
     def test_returns_immediately_on_status_error(self):
@@ -78,7 +78,7 @@ class TestOverpassPause:
             self._patch_client_get(side_effect=httpx2.ConnectError("unreachable")),
             patch("tiny_osm._transport.time.sleep") as mock_sleep,
         ):
-            _overpass_pause(_MIRROR)  # must not raise
+            _overpass_pause(_MIRROR, set())  # must not raise
         mock_sleep.assert_not_called()
 
     def test_slot_line_follows_rate_limit_without_announced_endpoint(self):
@@ -87,14 +87,14 @@ class TestOverpassPause:
             self._patch_client_get(return_value=_mock_status(status)),
             patch("tiny_osm._transport.time.sleep") as mock_sleep,
         ):
-            _overpass_pause(_MIRROR)
+            _overpass_pause(_MIRROR, set())
         mock_sleep.assert_not_called()
 
     def test_server_without_interpreter_path_skips_status(self):
         mock_client = MagicMock(spec=httpx2.Client)
         url = "https://overpass.example.org/query"
         with patch.dict("tiny_osm._transport._CLIENTS", {url: mock_client}):
-            _overpass_pause(url)
+            _overpass_pause(url, set())
         mock_client.get.assert_not_called()
 
     def test_polls_until_slot_available(self):
@@ -105,7 +105,7 @@ class TestOverpassPause:
             self._patch_client_get(side_effect=responses),
             patch("tiny_osm._transport.time.sleep") as mock_sleep,
         ):
-            _overpass_pause(_MIRROR)
+            _overpass_pause(_MIRROR, set())
             assert mock_sleep.call_count == 2  # slept twice before slot was free
 
 
@@ -269,6 +269,26 @@ class TestFetchOneQuery:
             fetch_one_query("q", [_MIRROR, _MIRROR_B])
         assert posts == [_MIRROR, _MIRROR_B, _MIRROR_B, _MIRROR_B]
 
+    @pytest.mark.parametrize("status", [403, 406])
+    def test_status_refusal_stops_queries_to_that_mirror(self, status):
+        posts: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            if req.method == "GET":
+                return httpx2.Response(status)
+            posts.append(str(req.url))
+            return httpx2.Response(504)
+
+        client = httpx2.Client(transport=httpx2.MockTransport(handler))
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: client}),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+            pytest.raises(httpx2.HTTPStatusError),
+        ):
+            fetch_one_query("q", [_MIRROR])
+        assert posts == [_MIRROR]
+        assert mock_sleep.call_count == 1  # the wait after round 1 only
+
     def test_every_mirror_refusing_ends_without_a_round_wait(self):
         responses = {_MIRROR: httpx2.Response(403), _MIRROR_B: httpx2.Response(406)}
         with (
@@ -382,7 +402,7 @@ class TestRateLimitCooldown:
             patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: client}),
             patch.dict("tiny_osm._transport._COOLDOWN_UNTIL", clear=True),
         ):
-            _overpass_pause(_MIRROR)
+            _overpass_pause(_MIRROR, set())
             assert _COOLDOWN_UNTIL[_MIRROR] - time.monotonic() > 29
 
     def test_waits_out_cooldown_when_only_mirror(self):

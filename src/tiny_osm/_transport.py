@@ -148,20 +148,23 @@ def _parse_status(text: str) -> tuple[str, float]:
     return ("poll", 0.0) if first == "Currently" else ("done", 0.0)
 
 
-def _cool_down_on_429(mirror: str, exc: httpx2.HTTPError) -> None:
-    """Hold *mirror* back for ``_RATE_LIMIT_COOLDOWN`` seconds if *exc* is a 429."""
-    if isinstance(exc, httpx2.HTTPStatusError) and exc.response.status_code == 429:
-        _COOLDOWN_UNTIL[mirror] = time.monotonic() + _RATE_LIMIT_COOLDOWN
+def _note_failure(mirror: str, exc: httpx2.HTTPError, refused: set[str]) -> None:
+    """Hold *mirror* back for ``_RATE_LIMIT_COOLDOWN`` s after a 429; add it to *refused* after a 403 or 406."""
+    if isinstance(exc, httpx2.HTTPStatusError):
+        if exc.response.status_code == 429:
+            _COOLDOWN_UNTIL[mirror] = time.monotonic() + _RATE_LIMIT_COOLDOWN
+        elif exc.response.status_code in (403, 406):
+            refused.add(mirror)
 
 
-def _overpass_pause(mirror: str) -> None:
+def _overpass_pause(mirror: str, refused: set[str]) -> None:
     """Block until an Overpass slot is available on *mirror*.
 
     Fetches ``{mirror_base}/status`` and parses the slot-availability line.
     Servers with ``Rate limit: 0`` (e.g. overpass.private.coffee) are treated
     as always-available and return immediately.  If the status endpoint is
     unreachable the function returns immediately so the query is attempted
-    regardless.
+    regardless; a 403 or 406 there adds *mirror* to *refused*.
     """
     if not mirror.endswith("/interpreter"):
         return  # no known /status page for this URL
@@ -172,7 +175,7 @@ def _overpass_pause(mirror: str) -> None:
             resp = _client(mirror).get(status_url, timeout=10)
             resp.raise_for_status()
         except httpx2.HTTPError as exc:
-            _cool_down_on_429(mirror, exc)
+            _note_failure(mirror, exc, refused)
             return  # unreachable - proceed anyway
 
         action, seconds = _parse_status(resp.text)
@@ -268,7 +271,9 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
             # "proceed" while the server is still too busy to respond (504).
             if round_idx > 0 and mirror not in polled:
                 polled.add(mirror)
-                _overpass_pause(mirror)
+                _overpass_pause(mirror, refused)
+            if mirror in refused:
+                continue  # its /status answered 403 or 406
             wait = _cooldown_left(mirror)
             if wait > 0 and any(_cooldown_left(m) <= 0 for m in pending):
                 pending.append(mirror)  # its /status just answered 429; a free mirror goes first
@@ -283,9 +288,7 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
                 last_exc = exc
                 if not _is_retryable(exc):
                     raise
-                _cool_down_on_429(mirror, exc)
-                if exc.response.status_code in (403, 406):
-                    refused.add(mirror)
+                _note_failure(mirror, exc, refused)
                 logger.info(f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…")
             except httpx2.RequestError as exc:  # transport, decoding, or redirect-loop error
                 last_exc = exc
