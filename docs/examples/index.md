@@ -17,4 +17,7 @@ pixi r nb-run
 - [![Austin, TX](images/austin_tx.svg){ loading=lazy }](austin_tx.md "Austin, TX")
     **Austin, TX**
 
+- [![Points, snapshots, and the cache](images/capabilities.png){ loading=lazy }](capabilities.md "Points, snapshots, and the cache")
+    **Points, snapshots, and the cache**
+
 </div>
