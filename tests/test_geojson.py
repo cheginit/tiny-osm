@@ -325,6 +325,21 @@ class TestRelationToFeature:
         # One ring = outer, no holes
         assert len(feat["geometry"]["coordinates"]) == 1
 
+    def test_hole_on_shell_edge_becomes_a_notch(self):
+        outer = _member("outer", [(0, 0), (1, 0), (2, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
+        inner = _member("inner", [(1, 0), (2, 0), (2, 1), (1, 1), (1, 0)])
+        rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
+        feat = _relation_to_feature({**rel, "members": [outer, inner]})
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
+        (ring,) = feat["geometry"]["coordinates"]
+        assert ring[0] == ring[-1]
+        assert len(ring) == 9
+        assert {tuple(p) for p in ring} == {
+            (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (4, 0), (4, 4), (0, 4)
+        }  # fmt: skip
+        assert _ring_area(ring) == 15
+
     def test_multipolygon_with_inner_hole(self):
         # Outer 20x20 square, inner 2x2 hole fully contained
         outer = _member(
