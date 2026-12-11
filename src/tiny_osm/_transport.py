@@ -43,6 +43,7 @@ _HTTP_HEADERS = {
 }
 _STATUS_POLL_PAUSE = 5  # seconds between /status re-polls when no slot is free
 _STATUS_POLL_MAX = 12  # maximum number of /status polls before giving up
+_SLOT_WAIT_MAX = _STATUS_POLL_PAUSE * _STATUS_POLL_MAX  # longest sleep for an announced slot
 
 # Module-level HTTP clients — one per mirror so TCP/TLS connections are
 # reused across ``fetch`` calls for the lifetime of the process.
@@ -178,6 +179,8 @@ def _overpass_pause(mirror: str) -> None:
         if action == "done":
             return
         if action == "wait":
+            # Same budget as polling; a longer wait proceeds like an exhausted poll.
+            seconds = min(seconds, _SLOT_WAIT_MAX)
             logger.info(f"No Overpass slot on {mirror!r}; waiting {seconds:.0f}s…")
             time.sleep(seconds)
             return
