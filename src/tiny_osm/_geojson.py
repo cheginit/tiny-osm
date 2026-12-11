@@ -286,29 +286,50 @@ def _holder(
     return None
 
 
-def _add_loops(
-    chain: list[list[float]], rings: list[list[list[float]]], nested: list[list[list[float]]]
-) -> None:
-    """Split closed *chain* at repeated vertices; a loop inside a sibling loop goes to *nested*."""
+_Ring = list[list[float]]
+
+
+def _add_loops(chain: _Ring, rings: list[_Ring], nested: list[tuple[_Ring, _Ring]]) -> None:
+    """Split closed *chain* at repeated vertices.
+
+    A loop inside a sibling loop goes to *nested* as ``(loop, sibling)``.
+    """
     loops = [ring for ring in _split_at_repeats(chain) if _is_closed(ring)]
     for ring in loops:
-        inside = any(other is not ring and _ring_holds(other, ring) for other in loops)
-        (nested if inside else rings).append(ring)
+        sibling = next((o for o in loops if o is not ring and _ring_holds(o, ring)), None)
+        if sibling is None:
+            rings.append(ring)
+        else:
+            nested.append((ring, sibling))
 
 
-def _assemble_rings(
-    ways: list[list[list[float]]],
-) -> tuple[list[list[list[float]]], list[list[list[float]]]]:
+def _split_nested(
+    nested: list[tuple[_Ring, _Ring]], others: list[_Ring]
+) -> tuple[list[_Ring], list[_Ring]]:
+    """Split nested loops into those that keep their member's role and those that flip it.
+
+    A loop inside a sibling loop bounds the other side (a hole in a shell), unless one of
+    *others*, the rings of the other role, lies between the two.
+    """
+    keep: list[_Ring] = []
+    flip: list[_Ring] = []
+    for loop, sibling in nested:
+        between = any(_ring_holds(sibling, r) and _ring_holds(r, loop) for r in others)
+        (keep if between else flip).append(loop)
+    return keep, flip
+
+
+def _assemble_rings(ways: list[_Ring]) -> tuple[list[_Ring], list[tuple[_Ring, _Ring]]]:
     """Stitch a list of way coordinate sequences into closed rings.
 
     Open ways are joined by shared endpoints, preferring a way that closes the chain,
     then one at its tail, so rings that touch at a vertex stay apart.  A closed way or
     chain that passes through a vertex twice is split there, and a loop that lies inside
-    another loop of the same chain comes back in the second list: it bounds the opposite
-    side (a hole in a shell).  Fragments that cannot be closed are logged and dropped.
+    another loop of the same chain comes back in the second list with that loop.
+    Fragments that cannot be closed are logged and dropped.
     """
-    closed: list[list[list[float]]] = []
-    nested: list[list[list[float]]] = []
+    closed: list[_Ring] = []
+    nested: list[tuple[_Ring, _Ring]] = []
     remaining: list[list[list[float]]] = []
     for way in ways:
         if len(way) < 2:
@@ -438,9 +459,10 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
 
     outer_rings, outer_nested = _assemble_rings(ways["outer"])
     inner_rings, inner_nested = _assemble_rings(ways["inner"])
-    # A loop nested in a sibling loop of the same way bounds the other side.
-    outer_rings += inner_nested
-    inner_rings += outer_nested
+    outer_keep, outer_flip = _split_nested(outer_nested, inner_rings)
+    inner_keep, inner_flip = _split_nested(inner_nested, outer_rings)
+    outer_rings = [*outer_rings, *outer_keep, *inner_flip]
+    inner_rings = [*inner_rings, *inner_keep, *outer_flip]
     if not outer_rings:
         return None
     polygons = [
