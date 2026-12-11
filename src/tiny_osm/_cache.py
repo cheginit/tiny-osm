@@ -26,13 +26,22 @@ def resolve_cache_dir(cache_dir: str | os.PathLike[str] | None) -> Path | None:
     return Path(cache_dir).expanduser()
 
 
-def _path(cache_dir: Path, query: str) -> Path:
-    return cache_dir / f"{hashlib.sha256(query.encode()).hexdigest()}.json"
+def key(servers: list[str], query: str) -> str:
+    """Return the text that names the answer to *query* from *servers*.
+
+    A regional mirror answers outside its extract with a valid empty answer, so the
+    servers asked are part of what the answer is; their order is not.
+    """
+    return "\n".join([*sorted(servers), "", query])
 
 
-def load(cache_dir: Path, query: str) -> dict[str, Any] | None:
-    """Return the cached answer to *query*, or ``None`` when there is no usable one."""
-    path = _path(cache_dir, query)
+def _path(cache_dir: Path, key: str) -> Path:
+    return cache_dir / f"{hashlib.sha256(key.encode()).hexdigest()}.json"
+
+
+def load(cache_dir: Path, key: str) -> dict[str, Any] | None:
+    """Return the cached answer named by *key*, or ``None`` when there is no usable one."""
+    path = _path(cache_dir, key)
     try:
         data = json.loads(path.read_bytes())
     except FileNotFoundError:
@@ -46,13 +55,13 @@ def load(cache_dir: Path, query: str) -> dict[str, Any] | None:
     return None
 
 
-def save(cache_dir: Path, query: str, data: dict[str, Any]) -> None:
-    """Write *data* as the answer to *query*; a reader never sees a partial file."""
+def save(cache_dir: Path, key: str, data: dict[str, Any]) -> None:
+    """Write *data* as the answer named by *key*; a reader never sees a partial file."""
     fd, tmp = tempfile.mkstemp(dir=cache_dir, suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(json.dumps(data, ensure_ascii=False).encode())
-        Path(tmp).replace(_path(cache_dir, query))
+        Path(tmp).replace(_path(cache_dir, key))
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

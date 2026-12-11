@@ -52,6 +52,22 @@ def test_cache_key_includes_date(posts, tmp_path):
     assert len(posts) == 2
 
 
+def test_cache_key_includes_the_servers_but_not_their_order(tmp_path):
+    other = "https://overpass.private.coffee/api/interpreter"
+    sent: list[str] = []
+
+    def handler(req: httpx2.Request) -> httpx2.Response:
+        sent.append(str(req.url))
+        return httpx2.Response(200, json={"elements": [_WAY]})
+
+    client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    with patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: client, other: client}):
+        for servers in ([_MIRROR], [other], [_MIRROR, other], [other, _MIRROR]):
+            tiny_osm.fetch(*_BBOX, '["highway"]', servers=servers, cache_dir=tmp_path)
+    assert len(sent) == 3
+    assert len(list(tmp_path.iterdir())) == 3
+
+
 def test_env_variable_sets_cache_dir(posts, tmp_path, monkeypatch):
     monkeypatch.setenv("TINY_OSM_CACHE_DIR", str(tmp_path))
     _fetch()

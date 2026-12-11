@@ -101,8 +101,8 @@ plt.show()
 # ## The answer cache
 #
 # With `cache_dir`, or the `TINY_OSM_CACHE_DIR` environment variable, each query's
-# complete answer is kept as one JSON file named by a hash of the query. The same query
-# again reads that file and sends no request. Entries never expire, so pair the cache
+# complete answer is kept as one JSON file named by a hash of the query and the servers
+# asked. The same query to the same servers reads that file and sends no request. Entries never expire, so pair the cache
 # with `date` for answers that cannot go stale, or delete the directory to refresh it.
 # This section uses a new, empty directory, so its first call always goes to a server.
 
