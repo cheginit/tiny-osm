@@ -153,6 +153,21 @@ def _node_to_feature(node: dict[str, Any]) -> dict[str, Any] | None:
     )
 
 
+def _signed_area(ring: list[list[float]]) -> float:
+    """Shoelace area of a closed ring, positive when it runs counterclockwise."""
+    # Relative to the first vertex: products of raw lon/lat cancel below ~1e-12 deg².
+    ox, oy = ring[0]
+    terms = ((x0 - ox) * (y1 - oy) - (x1 - ox) * (y0 - oy) for (x0, y0), (x1, y1) in pairwise(ring))
+    return sum(terms) / 2
+
+
+def _wound(rings: list[list[list[float]]]) -> list[list[list[float]]]:
+    """Polygon rings in RFC 7946 order: the shell counterclockwise, holes clockwise."""
+    return [
+        ring if (_signed_area(ring) > 0) == (i == 0) else ring[::-1] for i, ring in enumerate(rings)
+    ]
+
+
 def _way_to_feature(way: dict[str, Any]) -> dict[str, Any] | None:
     tags = way.get("tags") or {}
     geometry = way.get("geometry")
@@ -167,7 +182,7 @@ def _way_to_feature(way: dict[str, Any]) -> dict[str, Any] | None:
         return _make_feature(
             "way",
             way["id"],
-            {"type": "Polygon", "coordinates": [coords]},
+            {"type": "Polygon", "coordinates": _wound([coords])},
             tags,
         )
     return _make_feature(
@@ -269,17 +284,7 @@ def _ring_contains_point(ring: list[list[float]], point: list[float]) -> bool:
 
 def _ring_area(ring: list[list[float]]) -> float:
     """Absolute shoelace area of a closed ring."""
-    # Relative to the first vertex: products of raw lon/lat cancel below ~1e-12 deg².
-    ox, oy = ring[0]
-    return (
-        abs(
-            sum(
-                (x0 - ox) * (y1 - oy) - (x1 - ox) * (y0 - oy)
-                for (x0, y0), (x1, y1) in pairwise(ring)
-            )
-        )
-        / 2
-    )
+    return abs(_signed_area(ring))
 
 
 def _on_ring(ring: list[list[float]], point: list[float]) -> bool:
@@ -380,7 +385,10 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
     outer_rings = _assemble_rings(ways["outer"])
     if not outer_rings:
         return None
-    polygons = _build_polygons(outer_rings, _assemble_rings(ways["inner"]), relation["id"])
+    polygons = [
+        _wound(rings)
+        for rings in _build_polygons(outer_rings, _assemble_rings(ways["inner"]), relation["id"])
+    ]
     if not polygons:
         return None
     if len(polygons) == 1:

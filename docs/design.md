@@ -65,9 +65,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 - **Status:** accepted.
 - **Decision:** `fetch()` returns a GeoJSON `FeatureCollection` dict built from the
-    Overpass `out geom` answer: rings are stitched, holes assigned, and the OSM
-    polygon-features rules decide which closed ways are areas. Each feature carries
-    `osm_type` and `osm_id` in its properties next to the OSM tags.
+    Overpass `out geom` answer: rings are stitched, holes assigned, rings wound per RFC
+    7946 (shells counterclockwise, holes clockwise), and the OSM polygon-features rules
+    decide which closed ways are areas. Each feature carries `osm_type` and `osm_id` in
+    its properties next to the OSM tags.
 - **Why:** Shapely, GEOS, and pandas would undo the small install of D-01, and
     `geopandas.GeoDataFrame.from_features` reads the dict directly.
 - **Rejected:** returning a GeoDataFrame or Shapely geometries.
