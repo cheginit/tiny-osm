@@ -1,0 +1,87 @@
+"""Tests for the on-disk answer cache."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import httpx2
+import pytest
+
+import tiny_osm
+from tiny_osm import _cache
+
+_MIRROR = "https://overpass-api.de/api/interpreter"
+_BBOX = (-97.01, 30.99, -96.99, 31.01)
+_WAY = {
+    "type": "way",
+    "id": 7,
+    "tags": {"highway": "primary", "name": "Ñandú"},
+    "geometry": [{"lat": 31.0, "lon": -97.0}, {"lat": 31.001, "lon": -97.001}],
+}
+
+
+@pytest.fixture
+def posts():
+    sent: list[bytes] = []
+
+    def handler(req: httpx2.Request) -> httpx2.Response:
+        sent.append(req.content)
+        return httpx2.Response(200, json={"elements": [_WAY]})
+
+    client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    with patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: client}):
+        yield sent
+
+
+def _fetch(**kwargs):
+    return tiny_osm.fetch(*_BBOX, '["highway"]', servers=[_MIRROR], **kwargs)
+
+
+def test_repeat_query_is_served_from_cache(posts, tmp_path):
+    first = _fetch(cache_dir=tmp_path / "new")
+    second = _fetch(cache_dir=tmp_path / "new")
+    assert len(posts) == 1
+    assert first == second
+    assert second["features"][0]["properties"]["name"] == "Ñandú"
+    assert [p.suffix for p in (tmp_path / "new").iterdir()] == [".json"]
+
+
+def test_cache_key_includes_date(posts, tmp_path):
+    _fetch(cache_dir=tmp_path)
+    _fetch(cache_dir=tmp_path, date="2020-01-01")
+    assert len(posts) == 2
+
+
+def test_env_variable_sets_cache_dir(posts, tmp_path, monkeypatch):
+    monkeypatch.setenv("TINY_OSM_CACHE_DIR", str(tmp_path))
+    _fetch()
+    _fetch()
+    assert len(posts) == 1
+
+
+def test_no_cache_by_default(posts, monkeypatch):
+    monkeypatch.delenv("TINY_OSM_CACHE_DIR", raising=False)
+    _fetch()
+    _fetch()
+    assert len(posts) == 2
+
+
+@pytest.mark.parametrize("content", [b"{not json", b"[]", b'{"remark": "x"}'])
+def test_unusable_cache_file_is_refetched_and_replaced(posts, tmp_path, content):
+    _fetch(cache_dir=tmp_path)
+    (cached,) = tmp_path.iterdir()
+    cached.write_bytes(content)
+    _fetch(cache_dir=tmp_path)
+    _fetch(cache_dir=tmp_path)
+    assert len(posts) == 2
+    assert cached.read_bytes() != content
+
+
+def test_failed_write_leaves_no_partial_file(tmp_path, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("tiny_osm._cache.json.dumps", boom)
+    with pytest.raises(OSError, match="disk full"):
+        _cache.save(tmp_path, "q", {"elements": []})
+    assert list(tmp_path.iterdir()) == []

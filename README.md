@@ -73,7 +73,14 @@ restaurants = tiny_osm.fetch(*bbox, osm_filter='["amenity"="restaurant"]', inclu
 
 # OSM as it stood on a date, for results that do not change between runs
 highways_2020 = tiny_osm.fetch(*bbox, osm_filter=tiny_osm.OSMFilters.HIGHWAY, date="2020-01-01")
+
+# Keep answers on disk so a rerun skips the servers; entries never expire
+highways = tiny_osm.fetch(*bbox, osm_filter=tiny_osm.OSMFilters.HIGHWAY, cache_dir="osm-cache")
 ```
+
+`TINY_OSM_CACHE_DIR` sets the cache directory when `cache_dir` is not given. Pair the
+cache with `date` for answers that cannot go stale, or delete the directory to refresh
+it.
 
 ### Filters
 
