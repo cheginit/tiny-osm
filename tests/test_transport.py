@@ -248,6 +248,37 @@ class TestFetchOneQuery:
         with _mock_clients(responses):
             assert fetch_one_query("q", [_MIRROR, _MIRROR_B]) == good
 
+    @pytest.mark.parametrize("status", [403, 406])
+    def test_refusing_mirror_is_not_asked_again(self, status):
+        posts: list[str] = []
+
+        def answer(code: int):
+            def handler(req: httpx2.Request) -> httpx2.Response:
+                if req.method == "POST":
+                    posts.append(str(req.url))
+                return httpx2.Response(code)
+
+            return httpx2.Client(transport=httpx2.MockTransport(handler))
+
+        clients = {_MIRROR: answer(status), _MIRROR_B: answer(504)}
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", clients),
+            patch("tiny_osm._transport.time.sleep"),
+            pytest.raises(httpx2.HTTPStatusError),
+        ):
+            fetch_one_query("q", [_MIRROR, _MIRROR_B])
+        assert posts == [_MIRROR, _MIRROR_B, _MIRROR_B, _MIRROR_B]
+
+    def test_every_mirror_refusing_ends_without_a_round_wait(self):
+        responses = {_MIRROR: httpx2.Response(403), _MIRROR_B: httpx2.Response(406)}
+        with (
+            _mock_clients(responses),
+            patch("tiny_osm._transport.time.sleep") as mock_sleep,
+            pytest.raises(httpx2.HTTPStatusError),
+        ):
+            fetch_one_query("q", [_MIRROR, _MIRROR_B])
+        mock_sleep.assert_not_called()
+
     def test_400_raises_without_trying_the_next_mirror(self):
         hits: list[str] = []
 

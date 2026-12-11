@@ -252,10 +252,12 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
     the servers time to recover.
     """
     last_exc: Exception | None = None
+    refused: set[str] = set()  # answered 403 or 406: a ban that a later round will not lift
     for round_idx in range(_REQUEST_ROUNDS):
         # Mirrors cooling down after a 429 go last, soonest-available first; the rest keep
         # the caller's order.
-        pending = sorted(servers, key=lambda m: max(_cooldown_left(m), 0.0))
+        usable = [m for m in servers if m not in refused]
+        pending = sorted(usable, key=lambda m: max(_cooldown_left(m), 0.0))
         polled: set[str] = set()
         while pending:
             mirror = pending.pop(0)
@@ -282,6 +284,8 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
                 if not _is_retryable(exc):
                     raise
                 _cool_down_on_429(mirror, exc)
+                if exc.response.status_code in (403, 406):
+                    refused.add(mirror)
                 logger.info(f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…")
             except httpx2.RequestError as exc:  # transport, decoding, or redirect-loop error
                 last_exc = exc
@@ -293,8 +297,8 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
                     return data
                 last_exc = RuntimeError(detail)
                 logger.warning(f"Error answer from {mirror!r}: {detail}; trying next mirror…")
-        # All mirrors failed this round - sleep before the next round.
-        if round_idx < _REQUEST_ROUNDS - 1:
+        # All mirrors failed this round - sleep before the next round, unless all refused.
+        if round_idx < _REQUEST_ROUNDS - 1 and not refused.issuperset(servers):
             logger.info(
                 f"All mirrors failed round {round_idx + 1}; "
                 f"waiting {_BUSY_BACKOFF:.0f}s before next round…"
