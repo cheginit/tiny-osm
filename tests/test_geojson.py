@@ -362,6 +362,27 @@ class TestRelationToFeature:
         polygon = _way_to_feature(way)["geometry"]["coordinates"]  # pyright: ignore[reportOptionalSubscript]
         assert polygon == [[[0, 0], [1, 1], [0, 1], [0, 0]]]
 
+    @pytest.mark.parametrize(
+        ("shell", "hole", "area"),
+        [
+            # The shell's edge holds none of the hole's vertices.
+            ([(0, 0), (4, 0), (4, 4), (0, 4)], [(1, 0), (2, 0), (2, 1), (1, 1)], 15),
+            # The hole's edge spans a shell vertex.
+            (
+                [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (4, 4), (0, 4)],
+                [(1, 0), (3, 0), (3, 1), (1, 1)],
+                14,
+            ),
+        ],
+    )
+    def test_shared_stretch_split_differently_still_cuts(self, shell, hole, area):
+        outer = _member("outer", [*shell, shell[0]])
+        inner = _member("inner", [*hole, hole[0]])
+        rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
+        feat = _relation_to_feature({**rel, "members": [outer, inner]})
+        assert feat is not None
+        assert [_ring_area(r) for r in feat["geometry"]["coordinates"]] == [area]
+
     def test_hole_on_shell_edge_becomes_a_notch(self):
         outer = _member("outer", [(0, 0), (1, 0), (2, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
         inner = _member("inner", [(1, 0), (2, 0), (2, 1), (1, 1), (1, 0)])
