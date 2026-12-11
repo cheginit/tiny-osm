@@ -38,13 +38,16 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 ### D-01: One runtime dependency, httpx2
 
-- **Status:** accepted, 2026-12-10.
+- **Status:** accepted, 2026-12-10; optional orjson dropped 2026-12-11.
 - **Decision:** `httpx2`, Pydantic's maintained fork of httpx, is the only runtime
-    dependency. `orjson` decodes responses when it is installed, and the standard
-    library's `json` otherwise.
+    dependency. The standard library's `json` decodes responses.
 - **Why:** The package exists for small installs. httpx2's 2.0 release renamed the
     package and changed no other public API.
-- **Rejected:** httpx, which tiny-osm used through 0.1.0.
+- **Rejected:** httpx, which tiny-osm used through 0.1.0. orjson (or msgspec) as an
+    optional faster decoder: on a 10.9 MB answer it saved about 35 ms of 67 ms, well
+    under 1% of a fetch that waits seconds on the server, and orjson 3.13.0 carried four
+    advisories with no fixed release (GHSA-8w9h-qcf8-jg86, GHSA-gxwc-9pfr-x84p,
+    GHSA-xx49-6mph-j9xm, GHSA-x24x-6cph-g679).
 - **Limits:** httpx2 verifies TLS against the operating system's trust store
     (truststore), where httpx used certifi.
 
@@ -150,10 +153,11 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     system libraries. `pixi.lock` pins no sdist outside `ALLOWED` in
     `scripts/lock_sdists.py`, which `pixi r lint` runs. The platform floors are glibc
     2.39 on Linux and macOS 14 on Apple Silicon, and Intel macOS is not a platform.
-- **Why:** pyproj 3.8.0 ships macOS wheels from macOS 14 (arm64) and 15 (x86_64),
-    turbohtml 1.16.5 ships no Intel macOS wheel, and orjson ships its Python 3.15 Linux
-    wheel for glibc 2.39 only. Below those floors pixi builds the sdist, which needs a
-    toolchain the user may lack.
+- **Why:** pyproj 3.8.0 ships macOS wheels from macOS 14 (arm64) and 15 (x86_64), and
+    turbohtml 1.16.5 ships no Intel macOS wheel. The glibc 2.39 floor was set for
+    orjson's Python 3.15 Linux wheel; with orjson gone, no check yet shows whether
+    another package still needs it. Below those floors pixi builds the sdist, which
+    needs a toolchain the user may lack.
 - **Limits:** The environments do not install on Ubuntu 22.04, RHEL 9, or Intel Macs.
 
 ### D-11: One module owns HTTP
