@@ -384,6 +384,22 @@ class TestRelationToFeature:
         }
         assert _relation_to_feature(rel) is None
 
+    def test_boundary_relation_becomes_polygon(self):
+        # Admin and protected-area boundaries carry outer ways plus label and subarea members.
+        west = _member("outer", [(0, 0), (0, 10), (5, 10)], ref=1)
+        east = _member("outer", [(5, 10), (10, 10), (10, 0), (0, 0)], ref=2)
+        label = {"type": "node", "ref": 3, "role": "label", "lat": 5.0, "lon": 5.0}
+        rel = {
+            "type": "relation",
+            "id": 9,
+            "tags": {"type": "boundary", "boundary": "administrative", "admin_level": "8"},
+            "members": [west, label, east],
+        }
+        feat = _relation_to_feature(rel)
+        assert feat is not None
+        assert feat["geometry"]["type"] == "Polygon"
+        assert feat["properties"]["admin_level"] == "8"
+
     def test_simple_multipolygon_becomes_polygon(self):
         outer = _member(
             "outer",

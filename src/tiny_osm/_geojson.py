@@ -20,9 +20,9 @@ Geometry rules
   closed and its tags mark it as an area (see :func:`_is_area`) - in
   which case it becomes a ``Polygon``.
 * ``relation`` elements become ``Polygon`` or ``MultiPolygon`` features
-  **only when ``type=multipolygon``**.  Other relation types (routes,
-  boundaries, turn restrictions, …) are silently dropped: they don't fit
-  the highway/waterway/water-body data model tiny-osm targets.
+  **only when ``type=multipolygon`` or ``type=boundary``**, whose ``outer`` and
+  ``inner`` member ways bound an area.  Other relation types (routes, waterways,
+  turn restrictions, …) are silently dropped.
 """
 
 from __future__ import annotations
@@ -508,10 +508,14 @@ def _build_polygons(
     return polygons
 
 
+# Relation types whose outer and inner member ways bound an area.
+_AREA_RELATIONS = frozenset({"multipolygon", "boundary"})
+
+
 def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
     tags = relation.get("tags") or {}
-    if tags.get("type") != "multipolygon":
-        return None  # only multipolygon relations produce geometries here
+    if tags.get("type") not in _AREA_RELATIONS:
+        return None
 
     ways: dict[str, list[list[list[float]]]] = {"outer": [], "inner": []}
     for member in relation.get("members", []):
@@ -590,7 +594,7 @@ def elements_to_features(responses: list[dict[str, Any]]) -> dict[str, Any]:
     the same way appearing in two tile responses is emitted once.  Any
     ``remark`` field present in a response is surfaced via the logger.
     Orphan member nodes (nodes without tags) and relations other than
-    ``type=multipolygon`` are silently dropped.  The returned dict is a
+    ``type=multipolygon`` and ``type=boundary`` are silently dropped.  The returned dict is a
     valid GeoJSON FeatureCollection:
 
     >>> fc = elements_to_features(responses)
