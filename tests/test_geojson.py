@@ -682,6 +682,45 @@ class TestElementsToFeatures:
         assert set(by_id) == {"way/5", "relation/6"}
         assert len(by_id["relation/6"]["geometry"]["coordinates"]) == 2
 
+    def test_copy_that_converts_wins_when_every_copy_is_incomplete(self):
+        outer = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
+        inner = _member("inner", [(4, 4), (6, 4), (6, 6), (4, 6), (4, 4)], ref=1)
+        rel = {"type": "relation", "id": 6, "tags": {"type": "multipolygon", "natural": "water"}}
+        broken_outer = {**rel, "members": [{**outer, "geometry": [None]}, inner]}
+        broken_inner = {**rel, "members": [outer, {**inner, "geometry": []}]}
+        no_members = {**rel, "members": []}
+        for order in ([broken_outer, broken_inner], [broken_inner, no_members]):
+            fc = elements_to_features([{"elements": [el]} for el in order])
+            assert len(fc["features"]) == 1
+            assert len(fc["features"][0]["geometry"]["coordinates"]) == 1
+
+    def test_ranking_ignores_members_that_are_not_rings(self):
+        outer = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
+        inner = _member("inner", [(4, 4), (6, 4), (6, 6), (4, 6), (4, 4)], ref=1)
+        sub = {**_member("subarea", [(0, 0), (1, 1)], ref=2), "geometry": []}
+        rel = {"type": "relation", "id": 7, "tags": {"type": "boundary", "boundary": "x"}}
+        whole = {**rel, "members": [outer, inner, sub, {**sub, "ref": 3}]}
+        no_hole = {**rel, "members": [outer, {**inner, "geometry": [None]}]}
+        for order in ([whole, no_hole], [no_hole, whole]):
+            fc = elements_to_features([{"elements": [el]} for el in order])
+            assert len(fc["features"][0]["geometry"]["coordinates"]) == 2
+
+    def test_complete_copy_wins_over_one_with_no_geometry(self):
+        complete = _way((0, 0), (1, 1), way_id=5, tags={"highway": "residential"})
+        outer = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
+        inner = _member("inner", [(4, 4), (6, 4), (6, 6), (4, 6), (4, 4)])
+        rel = {"type": "relation", "id": 6, "tags": {"type": "multipolygon", "natural": "water"}}
+        empty = [
+            {**complete, "geometry": []},
+            {**rel, "members": [outer, {**inner, "geometry": []}]},
+        ]
+        fc = elements_to_features(
+            [{"elements": empty}, {"elements": [complete, {**rel, "members": [outer, inner]}]}]
+        )
+        by_id = {f["id"]: f for f in fc["features"]}
+        assert set(by_id) == {"way/5", "relation/6"}
+        assert len(by_id["relation/6"]["geometry"]["coordinates"]) == 2
+
     def test_unknown_element_type_is_skipped(self):
         fc = elements_to_features([{"elements": [{"type": "bogus", "id": 1}]}])
         assert fc["features"] == []

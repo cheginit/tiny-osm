@@ -568,11 +568,17 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 
 
-def _missing_node(element: dict[str, Any]) -> bool:
-    """Return ``True`` if the element's geometry, or a member's, has a ``null`` node."""
-    geometries = [element.get("geometry") or []]
-    geometries += [m.get("geometry") or [] for m in element.get("members", [])]
-    return any(None in geom for geom in geometries)
+def _incomplete_ways(element: dict[str, Any]) -> int:
+    """Count the way, or a relation's ring member ways, with no geometry or a ``null`` node."""
+    if element.get("type") == "way":
+        geometries = [element.get("geometry")]
+    else:
+        geometries = [
+            m.get("geometry")
+            for m in element.get("members", [])
+            if m.get("type") == "way" and (m.get("role") or "outer") in ("outer", "inner")
+        ]
+    return sum(not geom or None in geom for geom in geometries)
 
 
 def _element_to_feature(element: dict[str, Any]) -> dict[str, Any] | None:
@@ -601,15 +607,23 @@ def elements_to_features(responses: list[dict[str, Any]]) -> dict[str, Any]:
     >>> import geopandas as gpd
     >>> gdf = gpd.GeoDataFrame.from_features(fc["features"], crs="EPSG:4326")
     """
-    seen: dict[tuple[str, int], dict[str, Any]] = {}
+    first: dict[tuple[str, int], dict[str, Any]] = {}
+    extra: dict[tuple[str, int], list[dict[str, Any]]] = {}
     for resp in responses:
         if remark := resp.get("remark"):
             logger.warning(f"Overpass remarked: {remark!r}")
         for el in resp.get("elements", []):
             key = (el["type"], el["id"])
-            # A copy missing a node loses to a complete copy from another tile or mirror.
-            if key not in seen or (_missing_node(seen[key]) and not _missing_node(el)):
-                seen[key] = el
+            if key in first:
+                extra.setdefault(key, []).append(el)
+            else:
+                first[key] = el
 
-    features = [f for el in seen.values() if (f := _element_to_feature(el)) is not None]
+    features: list[dict[str, Any]] = []
+    for key, el in first.items():
+        # Copies from other tiles or mirrors can differ at an extract's edge: the copy
+        # with the fewest incomplete ring ways that still converts wins.
+        ranked = sorted([el, *extra[key]], key=_incomplete_ways) if key in extra else [el]
+        if (f := next(filter(None, map(_element_to_feature, ranked)), None)) is not None:
+            features.append(f)
     return {"type": "FeatureCollection", "features": features}
