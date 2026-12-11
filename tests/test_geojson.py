@@ -107,6 +107,17 @@ class TestNodeToFeature:
         assert feat["properties"]["osm_id"] == 42
         assert feat["properties"]["highway"] == "traffic_signals"
 
+    def test_osm_id_tag_does_not_replace_the_element_id(self):
+        node = {
+            "type": "node",
+            "id": 42,
+            "lat": 0,
+            "lon": 0,
+            "tags": {"osm_id": "7", "osm_type": "x"},
+        }
+        props = _node_to_feature(node)["properties"]  # pyright: ignore[reportOptionalSubscript]
+        assert (props["osm_type"], props["osm_id"]) == ("node", 42)
+
 
 # ---------------------------------------------------------------------------
 # _way_to_feature

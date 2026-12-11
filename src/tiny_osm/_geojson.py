@@ -126,13 +126,13 @@ def _make_feature(
     remain unique across node/way/relation spaces.  Tags go directly into
     ``properties``; an ``osm_type`` key is added so downstream code can
     tell node-Points from way-LineStrings even after flattening into a
-    GeoDataFrame.
+    GeoDataFrame.  ``osm_type`` and ``osm_id`` win over OSM tags of the same name.
     """
     return {
         "type": "Feature",
         "id": f"{osm_type}/{osm_id}",
         "geometry": geometry,
-        "properties": {"osm_type": osm_type, "osm_id": osm_id, **tags},
+        "properties": {**tags, "osm_type": osm_type, "osm_id": osm_id},
     }
 
 
