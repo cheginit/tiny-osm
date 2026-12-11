@@ -7,18 +7,16 @@ deduplicated by ``(type, id)``, and converted to valid GeoJSON.
 
 from __future__ import annotations
 
+import datetime as dt
+import os
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from tiny_osm import _cache
 from tiny_osm._geojson import elements_to_features
 from tiny_osm._query import build_overpass_query, overpass_date, subdivide_bbox, validate_bbox
 from tiny_osm._transport import fetch_one_query, resolve_servers
 from tiny_osm.exceptions import OverpassError
-
-if TYPE_CHECKING:
-    import datetime as dt
-    import os
 
 __all__ = ["OSMFilters", "fetch"]
 

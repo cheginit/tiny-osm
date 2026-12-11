@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import typing
 from unittest.mock import patch
 
 import httpx2
@@ -162,3 +163,9 @@ class TestFetchAcrossTiles:
             ),
         ):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[_MIRROR])
+
+
+@pytest.mark.parametrize("name", ["fetch", "configure_logger"])
+def test_public_annotations_resolve_at_runtime(name):
+    # Docs tools and argument parsers read the hints with typing.get_type_hints.
+    assert typing.get_type_hints(getattr(tiny_osm, name))
