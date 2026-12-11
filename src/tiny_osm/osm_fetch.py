@@ -49,6 +49,7 @@ def fetch(
     osm_filter: str | Sequence[str],
     *,
     servers: Sequence[str] | None = None,
+    include_nodes: bool = False,
 ) -> dict[str, Any]:
     """Fetch OSM data within a bounding box as a GeoJSON FeatureCollection.
 
@@ -74,6 +75,11 @@ def fetch(
         comma-separated URLs in the ``TINY_OSM_SERVERS`` environment variable
         when it is set, otherwise to overpass-api.de and
         overpass.private.coffee.
+    include_nodes : bool, optional
+        Also fetch tagged nodes that match the filter, as ``Point`` features.
+        Defaults to ``False``: ways and relations only, so the presets return no
+        crossings, signals, or dams.  Point-mapped features such as shops and
+        restaurants need ``True``.
 
     Returns
     -------
@@ -98,16 +104,22 @@ def fetch(
     >>> fc = fetch(-97.75, 30.25, -97.70, 30.30, osm_filter=OSMFilters.HIGHWAY)
     >>> gdf = gpd.GeoDataFrame.from_features(fc, crs=4326)
 
-    Fetch with a custom Overpass filter:
+    Fetch point-mapped features with a custom Overpass filter:
 
-    >>> fc = fetch(-97.75, 30.25, -97.70, 30.30, osm_filter='["amenity"="restaurant"]')
+    >>> fc = fetch(
+    ...     -97.75, 30.25, -97.70, 30.30, osm_filter='["amenity"="restaurant"]', include_nodes=True
+    ... )
     """
     validate_bbox(left, bottom, right, top)
     servers = resolve_servers(servers)
 
     filters = [osm_filter] if isinstance(osm_filter, str) else list(osm_filter)
     tiles = subdivide_bbox(left, bottom, right, top)
-    queries = [build_overpass_query(*tile, f) for tile in tiles for f in filters]
+    queries = [
+        build_overpass_query(*tile, f, include_nodes=include_nodes)
+        for tile in tiles
+        for f in filters
+    ]
 
     try:
         responses = [fetch_one_query(q, servers) for q in queries]

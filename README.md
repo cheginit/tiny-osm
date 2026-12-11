@@ -67,6 +67,9 @@ gdf = gpd.GeoDataFrame.from_features(highways, crs=4326)
 
 # Custom Overpass QL filter
 parks = tiny_osm.fetch(*bbox, osm_filter='["leisure"="park"]')
+
+# Point-mapped features need include_nodes=True; tagged nodes become Points
+restaurants = tiny_osm.fetch(*bbox, osm_filter='["amenity"="restaurant"]', include_nodes=True)
 ```
 
 ### Filters

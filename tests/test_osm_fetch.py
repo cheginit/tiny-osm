@@ -139,6 +139,21 @@ class TestFetchAcrossTiles:
         assert len(set(posts)) == len(posts)
         assert [f["id"] for f in fc["features"]] == ["way/7"]
 
+    def test_include_nodes_returns_points(self):
+        node = {"type": "node", "id": 3, "lat": 31.0, "lon": -97.0, "tags": {"amenity": "cafe"}}
+        posts: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            posts.append(req.content.decode())
+            return httpx2.Response(200, json={"elements": [node]})
+
+        with self._clients(handler):
+            fc = tiny_osm.fetch(
+                -97.01, 30.99, -96.99, 31.01, '["amenity"]', servers=[_MIRROR], include_nodes=True
+            )
+        assert "node%5B" in posts[0]
+        assert fc["features"][0]["geometry"] == {"type": "Point", "coordinates": [-97.0, 31.0]}
+
     def test_server_failure_raises_overpass_error(self):
         with (
             self._clients(lambda _req: httpx2.Response(400)),
