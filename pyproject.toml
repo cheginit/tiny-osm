@@ -102,8 +102,8 @@ release = { cmd = "git fetch origin main && git merge-base --is-ancestor HEAD or
 [tool.pixi.feature.dev.tasks]
 # Preview unreleased changes without writing to CHANGELOG.md
 changelog = "git cliff -c pyproject.toml --unreleased"
-# Update CHANGELOG.md with all unreleased commits
-changelog-update = "git cliff -c pyproject.toml -o CHANGELOG.md"
+# Add the unreleased commits to CHANGELOG.md as the given version
+changelog-update = { cmd = "python scripts/changelog_update.py {{ version }}", args = [ { arg = "version" } ] }
 # Sync all percent-format .py scripts → paired .ipynb files
 nb-sync = "jupytext --sync docs/examples/*.py"
 # Execute all notebooks in-place (requires .ipynb to exist; run nb-sync first)
@@ -384,6 +384,10 @@ filter_commits = false
 tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
 topo_order = false
 sort_commits = "newest"
+
+[tool.git-cliff.remote.github]
+owner = "cheginit"
+repo = "tiny-osm"
 
 [tool.jupytext]
 formats = "ipynb,py:percent"

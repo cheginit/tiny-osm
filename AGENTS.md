@@ -144,7 +144,8 @@ Pages.
 - git-cliff generates the changelog from commit messages: `feat` lands under Added,
     `fix` and `revert` under Fixed, `perf`, `refactor`, and `style` under Changed, and
     `docs`, `test`, `chore`, `ci`, and `build` are skipped. Do not edit `CHANGELOG.md`
-    by hand; `pixi r -e dev changelog-update` rewrites it.
+    by hand; `pixi r -e dev changelog-update v<version>` adds the next release's section
+    above the previous one.
 - `pixi r release v<version> [notes-file]` tags a commit already on `origin/main` and
     pushes that tag, which publishes to PyPI. Run it only when a maintainer asks.
 
