@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 
 from tiny_osm._geojson import (
     _assemble_rings,
+    _Edges,
     _is_area,
     _is_closed,
     _node_to_feature,
     _relation_to_feature,
     _ring_area,
-    _ring_contains_point,
     _way_to_feature,
     elements_to_features,
 )
@@ -321,7 +323,7 @@ class TestAssembleRings:
 
 
 # ---------------------------------------------------------------------------
-# _ring_contains_point
+# _Edges - point tests against a ring
 # ---------------------------------------------------------------------------
 
 
@@ -330,13 +332,13 @@ class TestRingContainsPoint:
         return [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]
 
     def test_point_inside(self):
-        assert _ring_contains_point(self._square(), [5, 5])
+        assert _Edges(self._square()).contains([5, 5])
 
     def test_point_outside(self):
-        assert not _ring_contains_point(self._square(), [15, 5])
+        assert not _Edges(self._square()).contains([15, 5])
 
     def test_point_far_outside(self):
-        assert not _ring_contains_point(self._square(), [-5, -5])
+        assert not _Edges(self._square()).contains([-5, -5])
 
 
 class TestRelationToFeature:
@@ -654,3 +656,37 @@ class TestElementsToFeatures:
         with caplog.at_level(logging.WARNING, logger="tiny_osm"):
             elements_to_features([response])
         assert any("Query timed out" in rec.message for rec in caplog.records)
+
+
+def test_hole_vertex_beside_a_sloping_shell_edge_stays_a_hole():
+    # The ray test must round as a scan from each edge's later vertex does, or this hole
+    # vertex lands outside its shell and the hole is lost.
+    outer = _member("outer", [(0, 0), (0.9, 1.5), (0, 1.5), (0, 0)])
+    inner = _member("inner", [(0.3, 0.5), (0.3, 1.275), (0.09, 1.305), (0.3, 0.5)], ref=1)
+    rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": [outer, inner]}
+    feature = _relation_to_feature(rel)
+    assert feature is not None
+    assert len(feature["geometry"]["coordinates"]) == 2
+
+
+def test_large_relation_assembles_in_linear_time():
+    """A detailed lake with an island, split into two-point members, stays fast."""
+    import math
+    import time
+
+    def circle(n: int, r: float) -> list[list[float]]:
+        pts = [
+            [r * math.cos(2 * math.pi * i / n), r * math.sin(2 * math.pi * i / n)] for i in range(n)
+        ]
+        return [*pts, pts[0]]
+
+    shell, hole = circle(8000, 1.0), circle(8000, 0.5)
+    members = [_member("outer", [a, b], ref=i) for i, (a, b) in enumerate(pairwise(shell))]
+    members.append(_member("inner", hole, ref=len(members)))
+    start = time.perf_counter()
+    feature = _relation_to_feature(
+        {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
+    )
+    assert time.perf_counter() - start < 1.0
+    assert feature is not None
+    assert len(feature["geometry"]["coordinates"]) == 2

@@ -27,7 +27,9 @@ Geometry rules
 
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from itertools import pairwise
+from math import isqrt
 from typing import Any
 
 from tiny_osm._logging import logger
@@ -198,17 +200,7 @@ def _way_to_feature(way: dict[str, Any]) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 
 
-def _next_way(remaining: list[list[list[float]]], chain: list[list[float]]) -> int | None:
-    """Index of the way to join to *chain*: one that closes it, else one at its tail, else its head."""
-    head, tail = chain[0], chain[-1]
-    at_tail = [i for i, way in enumerate(remaining) if tail in (way[0], way[-1])]
-    for i in at_tail:
-        way = remaining[i]
-        if (way[-1] if way[0] == tail else way[0]) == head:
-            return i
-    if at_tail:
-        return at_tail[0]
-    return next((i for i, way in enumerate(remaining) if head in (way[0], way[-1])), None)
+_Ring = list[list[float]]
 
 
 def _split_at_repeats(ring: list[list[float]]) -> list[list[list[float]]]:
@@ -230,37 +222,103 @@ def _split_at_repeats(ring: list[list[float]]) -> list[list[list[float]]]:
     return loops
 
 
-def _ring_contains_point(ring: list[list[float]], point: list[float]) -> bool:
-    """Ray-casting point-in-ring test.  Input ring is assumed closed."""
-    x, y = point
-    inside = False
-    n = len(ring)
-    j = n - 1
-    for i in range(n):
-        xi, yi = ring[i]
-        xj, yj = ring[j]
-        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi) + xi):
-            inside = not inside
-        j = i
-    return inside
+def _endpoint(point: list[float]) -> tuple[float, float]:
+    return (point[0], point[1])
 
 
-def _on_ring(ring: list[list[float]], point: list[float]) -> bool:
-    """Return ``True`` if *point* lies on an edge of *ring*."""
-    x, y = point
-    for (x0, y0), (x1, y1) in pairwise(ring):
-        if (
-            (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
+class _OpenWays:
+    """Open ways not yet stitched, indexed by endpoint and kept in input order."""
+
+    def __init__(self, ways: list[_Ring]) -> None:
+        self.ways = ways
+        self.alive = [True] * len(ways)
+        self.first = 0
+        self.at: dict[tuple[float, float], list[int]] = defaultdict(list)
+        for i, way in enumerate(ways):
+            self.at[_endpoint(way[0])].append(i)
+            self.at[_endpoint(way[-1])].append(i)
+
+    def pop_first(self) -> _Ring | None:
+        while self.first < len(self.ways) and not self.alive[self.first]:
+            self.first += 1
+        return None if self.first == len(self.ways) else self.take(self.first)
+
+    def take(self, i: int) -> _Ring:
+        self.alive[i] = False
+        return self.ways[i]
+
+    def touching(self, point: list[float]) -> list[int]:
+        ids = self.at.get(_endpoint(point), [])
+        ids[:] = [i for i in ids if self.alive[i]]  # drop stitched ways for later lookups
+        return ids
+
+    def next_for(self, head: list[float], tail: list[float]) -> int | None:
+        """The way to join: one that closes the chain, else one at its tail, else its head."""
+        at_tail = self.touching(tail)
+        for i in at_tail:
+            way = self.ways[i]
+            if (way[-1] if way[0] == tail else way[0]) == head:
+                return i
+        if at_tail:
+            return at_tail[0]
+        at_head = self.touching(head)
+        return at_head[0] if at_head else None
+
+
+class _Edges:
+    """A ring's edges bucketed into horizontal bands, so a point test reads one band.
+
+    The point tests use the same arithmetic as a scan over every edge, so a point on an
+    edge, or a hair off one, gets the same answer.
+    """
+
+    def _band(self, y: float) -> int:
+        return min(self.n - 1, max(0, int((y - self.ymin) / self.height)))
+
+    def __init__(self, ring: _Ring) -> None:
+        xs = [p[0] for p in ring]
+        ys = [p[1] for p in ring]
+        self.xmin, self.xmax, self.ymin, self.ymax = min(xs), max(xs), min(ys), max(ys)
+        self.n = max(1, isqrt(len(ring)))
+        self.height = (self.ymax - self.ymin) / self.n or 1.0
+        self.bands: list[list[tuple[float, float, float, float, int]]] = [[] for _ in range(self.n)]
+        for k, ((x0, y0), (x1, y1)) in enumerate(pairwise(ring)):
+            for band in range(self._band(min(y0, y1)), self._band(max(y0, y1)) + 1):
+                self.bands[band].append((x0, y0, x1, y1, k))
+
+    def _nearby(self, y: float) -> list[tuple[float, float, float, float, int]]:
+        return self.bands[self._band(y)] if self.ymin <= y <= self.ymax else []
+
+    def edges_through(self, point: list[float]) -> list[int]:
+        """Indexes of the edges that *point* lies on, the first edge being 0."""
+        x, y = point
+        if not self.xmin <= x <= self.xmax:
+            return []  # exact: a point on an edge lies between its endpoints
+        return [
+            k
+            for x0, y0, x1, y1, k in self._nearby(y)
+            if (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
             and min(x0, x1) <= x <= max(x0, x1)
             and min(y0, y1) <= y <= max(y0, y1)
-        ):
-            return True
-    return False
+        ]
+
+    def touches(self, point: list[float]) -> bool:
+        """Return ``True`` if *point* lies on an edge."""
+        return bool(self.edges_through(point))
+
+    def contains(self, point: list[float]) -> bool:
+        """Ray-casting point-in-ring test."""
+        x, y = point
+        inside = False
+        for x0, y0, x1, y1, _ in self._nearby(y):
+            if ((y1 > y) != (y0 > y)) and (x < (x0 - x1) * (y - y1) / (y0 - y1) + x1):
+                inside = not inside
+        return inside
 
 
 def _ring_holds(
-    outer: list[list[float]],
-    inner: list[list[float]],
+    outer: _Ring | _Edges,
+    inner: _Ring,
     touching: list[list[float]] | None = None,
 ) -> bool:
     """Return ``True`` if *inner* lies inside *outer*.
@@ -269,24 +327,21 @@ def _ring_holds(
     lie strictly inside and none strictly outside.  *touching* lists *inner*'s vertices
     on *outer*'s edges when the caller has them.
     """
+    edges = outer if isinstance(outer, _Edges) else _Edges(outer)
     if touching is None:
-        touching = [p for p in inner[:-1] if _on_ring(outer, p)]
-    off_edge = [p for p in inner[:-1] if p not in touching]
-    return bool(off_edge) and all(_ring_contains_point(outer, p) for p in off_edge)
+        touching = [p for p in inner[:-1] if edges.touches(p)]
+    on_edge = {_endpoint(p) for p in touching}
+    off_edge = [p for p in inner[:-1] if _endpoint(p) not in on_edge]
+    return bool(off_edge) and all(edges.contains(p) for p in off_edge)
 
 
-def _holder(
-    outers: list[list[list[float]]], inner: list[list[float]]
-) -> tuple[int, list[list[float]]] | None:
-    """First of *outers* that holds *inner*, as its index and *inner*'s vertices on its edges."""
-    for i, outer in enumerate(outers):
-        touching = [p for p in inner[:-1] if _on_ring(outer, p)]
+def _holder(edges: list[_Edges], inner: _Ring) -> tuple[int, list[list[float]]] | None:
+    """First ring in *edges* that holds *inner*, as its index and *inner*'s vertices on its edges."""
+    for i, outer in enumerate(edges):
+        touching = [p for p in inner[:-1] if outer.touches(p)]
         if _ring_holds(outer, inner, touching):
             return i, touching
     return None
-
-
-_Ring = list[list[float]]
 
 
 def _add_loops(chain: _Ring, rings: list[_Ring], nested: list[tuple[_Ring, _Ring]]) -> None:
@@ -339,20 +394,21 @@ def _assemble_rings(ways: list[_Ring]) -> tuple[list[_Ring], list[tuple[_Ring, _
         else:
             remaining.append(way)
 
-    while remaining:
-        chain = list(remaining.pop(0))
-        while chain[0] != chain[-1] and (i := _next_way(remaining, chain)) is not None:
-            way = remaining.pop(i)
+    open_ways = _OpenWays(remaining)
+    while (first := open_ways.pop_first()) is not None:
+        chain = deque(first)
+        while chain[0] != chain[-1] and (i := open_ways.next_for(chain[0], chain[-1])) is not None:
+            way = open_ways.take(i)
             if way[0] == chain[-1]:
                 chain.extend(way[1:])
             elif way[-1] == chain[-1]:
                 chain.extend(reversed(way[:-1]))
             elif way[-1] == chain[0]:
-                chain = list(way) + chain[1:]
+                chain.extendleft(reversed(way[:-1]))
             else:
-                chain = list(reversed(way)) + chain[1:]
+                chain.extendleft(way[1:])
         if chain[0] == chain[-1]:
-            _add_loops(chain, closed, nested)
+            _add_loops(list(chain), closed, nested)
         else:
             logger.debug(f"multipolygon fragment with {len(chain)} points could not close")
     return closed, nested
@@ -369,10 +425,15 @@ def _edge(a: list[float], b: list[float]) -> frozenset[tuple[float, float]]:
 
 def _with_vertices(ring: list[list[float]], points: list[list[float]]) -> list[list[float]]:
     """*ring* with each of *points* that lies inside one of its edges inserted there."""
+    edges = _Edges(ring)
+    on_edge: dict[int, list[list[float]]] = defaultdict(list)
+    for p in points:
+        for k in edges.edges_through(p):
+            if p not in (ring[k], ring[k + 1]):
+                on_edge[k].append(p)
     refined = [ring[0]]
-    for a, b in pairwise(ring):
-        between = [p for p in points if p not in (a, b) and _on_ring([a, b], p)]
-        between.sort(key=lambda p: abs(p[0] - a[0]) + abs(p[1] - a[1]))
+    for k, (a, b) in enumerate(pairwise(ring)):
+        between = sorted(on_edge.get(k, []), key=lambda p: abs(p[0] - a[0]) + abs(p[1] - a[1]))
         refined += [*between, b]
     return refined
 
@@ -409,20 +470,23 @@ def _build_polygons(
     # an island in a lake). An island whose shell is the lake's hole holds no vertex of
     # that hole strictly inside, so the hole passes on to the lake.
     outers = sorted(outer_rings, key=_ring_area)
+    edges = [_Edges(ring) for ring in outers] if inner_rings else []
     placed: list[tuple[list[list[float]], int | None]] = []
     cut = False
     for inner in inner_rings:
-        found = _holder(outers, inner)
+        found = _holder(edges, inner)
         pieces = None if found is None else _cut_shared_edges(outers[found[0]], inner, found[1])
         if found is None or pieces is None:
             placed.append((inner, None if found is None else found[0]))
         else:
             outers[found[0] : found[0] + 1] = pieces
+            edges[found[0] : found[0] + 1] = [_Edges(ring) for ring in pieces]
             cut = True
     if cut:  # the shells changed, so place the remaining holes again
         outers.sort(key=_ring_area)
+        edges = [_Edges(ring) for ring in outers]
         placed = [
-            (inner, None if (f := _holder(outers, inner)) is None else f[0]) for inner, _ in placed
+            (inner, None if (f := _holder(edges, inner)) is None else f[0]) for inner, _ in placed
         ]
 
     polygons = [[ring] for ring in outers]
