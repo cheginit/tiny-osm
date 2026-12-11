@@ -23,9 +23,10 @@
 # past date, an answer cache on disk, and the mirrors to ask. It ends with the geometry
 # checks that every answer passes and the errors a bad argument raises.
 #
-# Every query here passes `cache_dir="cache"`, so a rerun of the notebook reads the
-# answers from disk and sends no requests, except in the cache section, which uses an
-# empty directory on purpose.
+# Most queries here pass `cache_dir="cache"`, so a rerun of the notebook reads their
+# answers from disk. With `TINY_OSM_CACHE_DIR` unset, two go to a server on every run:
+# the undated "today" snapshot, whose cached answer would keep the first run's day, and
+# the cache section's first call, which uses an empty directory on purpose.
 
 # %%
 from __future__ import annotations
@@ -77,10 +78,12 @@ for name, fc in [("ways and relations", without), ("with nodes", with_nodes)]:
 
 # %%
 MUELLER = (-97.707, 30.292, -97.694, 30.306)
-snapshots = {
-    label: gpd.GeoDataFrame.from_features(fetch(*MUELLER, '["building"]', date=date), crs=4326)
-    for label, date in [("2014-01-01", "2014-01-01"), ("today", None)]
+answers = {
+    "2014-01-01": fetch(*MUELLER, '["building"]', date="2014-01-01"),
+    # Undated, so left out of the cache: a cached answer would keep the first run's day.
+    "today": tiny_osm.fetch(*MUELLER, '["building"]', servers=SERVERS),
 }
+snapshots = {label: gpd.GeoDataFrame.from_features(fc, crs=4326) for label, fc in answers.items()}
 for label, gdf in snapshots.items():
     print(f"{label}: {len(gdf)} buildings")
 
@@ -114,7 +117,8 @@ print("files in the cache:", [p.suffix for p in Path(fresh).iterdir()])
 # %% [markdown]
 # ## Geometry you can use as is
 #
-# Water bodies come back as polygons, with holes for islands. For a multipolygon
+# Closed water bodies come back as polygons, with holes for islands; a basin outline
+# mapped as an open way stays a line. For a multipolygon
 # relation, rings are stitched from its member ways and each hole sits in the innermost
 # shell around it. Every ring is wound the way RFC 7946 asks: shells counterclockwise,
 # holes clockwise. Shapely agrees.
@@ -122,7 +126,10 @@ print("files in the cache:", [p.suffix for p in Path(fresh).iterdir()])
 # %%
 LAKE_AUSTIN = (-97.82, 30.28, -97.76, 30.33)
 water = gpd.GeoDataFrame.from_features(fetch(*LAKE_AUSTIN, OSMFilters.WATER_BODY), crs=4326)
-polygons = water.geometry.explode(index_parts=False)
+# The preset also matches open ways (a basin outline drawn as a line); only areas have rings.
+polygons = water[water.geom_type.isin(["Polygon", "MultiPolygon"])].geometry.explode(
+    index_parts=False
+)
 print(water.geom_type.value_counts().to_dict())
 print("all valid:", bool(water.is_valid.all()))
 print("shells counterclockwise:", bool(shapely.is_ccw(polygons.exterior).all()))

@@ -24,7 +24,7 @@
 # |---|---|
 # | `OSMFilters.HIGHWAY` | All `highway=*` ways, excluding areas, abandoned / planned / raceway tags |
 # | `OSMFilters.WATERWAY` | All `waterway=*` ways |
-# | `OSMFilters.WATER_BODY` | Closed water features: ponds, lakes, reservoirs, detention/retention basins |
+# | `OSMFilters.WATER_BODY` | Water bodies: ponds, lakes, reservoirs, detention/retention basins |
 # | any string | Raw Overpass QL tag-filter (e.g. `'["leisure"="park"]'`); add `include_nodes=True` for point features |
 #
 # The return value is a **GeoJSON `FeatureCollection` dict** — standards-compliant
@@ -32,7 +32,7 @@
 # OSM tags in its `properties` alongside `osm_type` and `osm_id`, so you can
 # filter and style without extra bookkeeping.
 #
-# This notebook fetches a ~5 km² slice of downtown Austin, TX, then builds
+# This notebook fetches a ~27 km² slice of downtown Austin, TX, then builds
 # several maps to show what you can do with the GeoJSON output.
 
 # %% [markdown]
@@ -49,7 +49,7 @@ import tiny_osm
 from tiny_osm import OSMFilters
 
 # %%
-# ~5 km x 5 km box centered on downtown Austin, TX
+# ~4.8 km x 5.6 km box centered on downtown Austin, TX
 BBOX = (-97.775, 30.245, -97.725, 30.295)
 highways_fc = tiny_osm.fetch(*BBOX, osm_filter=OSMFilters.HIGHWAY)
 waterways_fc = tiny_osm.fetch(*BBOX, osm_filter=OSMFilters.WATERWAY)
@@ -249,3 +249,4 @@ plt.show()
 n_highways = len(highways_fc["features"])
 n_waterways = len(waterways_fc["features"])
 n_water_bodies = len(water_bodies_fc["features"])
+print(f"{n_highways} highways, {n_waterways} waterways, {n_water_bodies} water bodies")
