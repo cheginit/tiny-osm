@@ -336,6 +336,24 @@ class TestRelationToFeature:
         # One ring = outer, no holes
         assert len(feat["geometry"]["coordinates"]) == 1
 
+    def test_rings_follow_rfc7946_winding(self):
+        clockwise_outer = _member("outer", [(0, 0), (0, 20), (20, 20), (20, 0), (0, 0)])
+        ccw_inner = _member("inner", [(5, 5), (7, 5), (7, 7), (5, 7), (5, 5)])
+        rel = {"type": "relation", "id": 3, "tags": {"type": "multipolygon"}}
+        feat = _relation_to_feature({**rel, "members": [clockwise_outer, ccw_inner]})
+        assert feat is not None
+        shell, hole = feat["geometry"]["coordinates"]
+        assert shell == [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]
+        assert hole == [[5, 5], [5, 7], [7, 7], [7, 5], [5, 5]]
+        way = {
+            "type": "way",
+            "id": 4,
+            "tags": {"building": "yes"},
+            "geometry": [{"lat": y, "lon": x} for x, y in [(0, 0), (0, 1), (1, 1), (0, 0)]],
+        }
+        polygon = _way_to_feature(way)["geometry"]["coordinates"]  # pyright: ignore[reportOptionalSubscript]
+        assert polygon == [[[0, 0], [1, 1], [0, 1], [0, 0]]]
+
     def test_hole_on_shell_edge_becomes_a_notch(self):
         outer = _member("outer", [(0, 0), (1, 0), (2, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
         inner = _member("inner", [(1, 0), (2, 0), (2, 1), (1, 1), (1, 0)])
