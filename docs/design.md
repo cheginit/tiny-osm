@@ -28,11 +28,11 @@ Each decision lists its status, the decision, why, what was rejected, and its li
 
 ## Scope
 
-`tiny-osm` fetches OpenStreetMap ways and relations for a bounding box from the Overpass
-API and returns GeoJSON that `geopandas` and other readers take as is. It targets
-constrained installs (AWS Lambda, slim containers, CI runners) where `osmnx` and its
-dependency stack are too heavy, and it covers street networks, waterways, water bodies,
-and any other Overpass tag filter.
+`tiny-osm` fetches OpenStreetMap ways and relations, and on request tagged nodes, for a
+bounding box from the Overpass API and returns GeoJSON that `geopandas` and other
+readers take as is. It targets constrained installs (AWS Lambda, slim containers, CI
+runners) where `osmnx` and its dependency stack are too heavy, and it covers street
+networks, waterways, water bodies, and any other Overpass tag filter.
 
 ## Decisions
 
@@ -185,6 +185,18 @@ and any other Overpass tag filter.
     reads no logs with silently incomplete data.
 - **Limits:** A query too large for every mirror ends in `OverpassError` after three
     rounds; the caller then needs a smaller bounding box.
+
+### D-14: Nodes only on request
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** `fetch(..., include_nodes=True)` adds a `node` statement to each query,
+    and each tagged node becomes a `Point` feature. The default, `False`, queries ways
+    and relations only.
+- **Why:** Shops, restaurants, and other points of interest are mostly mapped as nodes,
+    so a ways-only query misses them. The presets match nodes too (`highway=crossing`,
+    `waterway=dam`), and callers that build networks from them expect lines and areas
+    only.
+- **Rejected:** querying nodes always, which adds points to every preset's answer.
 
 ## Lessons
 

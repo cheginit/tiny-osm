@@ -64,10 +64,12 @@ def build_overpass_query(
     right: float,
     top: float,
     osm_filter: str,
+    *,
+    include_nodes: bool = False,
 ) -> str:
     bbox_str = f"{bottom},{left},{top},{right}"
     settings = f"[out:json][timeout:{OVERPASS_SERVER_TIMEOUT}]"
-    # Query both ways and relations so that polygon features (e.g.
-    # multipolygon water bodies) are captured alongside linear ones.
-    # `out geom;` embeds coordinates inline — no node-recursion needed.
-    return f"{settings};(way{osm_filter}({bbox_str});relation{osm_filter}({bbox_str}););out geom;"
+    # `out geom;` embeds coordinates inline, so no node recursion is needed.
+    types = ("node", "way", "relation") if include_nodes else ("way", "relation")
+    statements = "".join(f"{t}{osm_filter}({bbox_str});" for t in types)
+    return f"{settings};({statements});out geom;"

@@ -93,6 +93,13 @@ class TestBuildOverpassQuery:
         assert q.endswith("out geom;")
         assert ">;" not in q
 
+    def test_nodes_only_on_request(self):
+        q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, '["highway"]')
+        assert "node[" not in q
+        q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, '["a"]', include_nodes=True)
+        bbox = "(30.25,-97.75,30.3,-97.7);"
+        assert f'(node["a"]{bbox}way["a"]{bbox}relation["a"]{bbox});' in q
+
 
 def test_validation_error_is_a_value_error():
     assert issubclass(tiny_osm.ValidationError, ValueError)
