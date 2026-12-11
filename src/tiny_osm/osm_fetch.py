@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from tiny_osm import _cache
 from tiny_osm._geojson import elements_to_features
 from tiny_osm._query import build_overpass_query, overpass_date, subdivide_bbox, validate_bbox
 from tiny_osm._transport import fetch_one_query, resolve_servers
@@ -17,6 +18,7 @@ from tiny_osm.exceptions import OverpassError
 
 if TYPE_CHECKING:
     import datetime as dt
+    import os
 
 __all__ = ["OSMFilters", "fetch"]
 
@@ -54,6 +56,7 @@ def fetch(
     servers: Sequence[str] | None = None,
     include_nodes: bool = False,
     date: str | dt.date | None = None,
+    cache_dir: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Fetch OSM data within a bounding box as a GeoJSON FeatureCollection.
 
@@ -91,6 +94,12 @@ def fetch(
         means its midnight.  Overpass holds history from 2012-09-12 06:55 UTC on.
         Defaults to the current data.  History queries run slower on the
         servers.
+    cache_dir : str or path-like, optional
+        Directory that keeps each query's answer, so a repeated query skips the
+        servers.  Defaults to the ``TINY_OSM_CACHE_DIR`` environment variable
+        when it is set, otherwise no cache.  Entries never expire: pair the
+        cache with ``date`` for answers that cannot go stale, or delete the
+        directory to refresh it.
 
     Returns
     -------
@@ -107,6 +116,8 @@ def fetch(
         or in the future. It subclasses ``ValueError``.
     OverpassError
         If all Overpass mirrors fail to return a response.
+    OSError
+        If ``cache_dir`` cannot be created or written.
 
     Examples
     --------
@@ -125,6 +136,9 @@ def fetch(
     validate_bbox(left, bottom, right, top)
     servers = resolve_servers(servers)
     stamp = None if date is None else overpass_date(date)
+    cache = _cache.resolve_cache_dir(cache_dir)
+    if cache is not None:
+        cache.mkdir(parents=True, exist_ok=True)
 
     filters = [osm_filter] if isinstance(osm_filter, str) else list(osm_filter)
     tiles = subdivide_bbox(left, bottom, right, top)
@@ -134,9 +148,16 @@ def fetch(
         for f in filters
     ]
 
-    try:
-        responses = [fetch_one_query(q, servers) for q in queries]
-    except Exception as exc:
-        raise OverpassError from exc
+    responses = []
+    for query in queries:
+        data = None if cache is None else _cache.load(cache, query)
+        if data is None:
+            try:
+                data = fetch_one_query(query, servers)
+            except Exception as exc:
+                raise OverpassError from exc
+            if cache is not None:
+                _cache.save(cache, query, data)
+        responses.append(data)
 
     return elements_to_features(responses)
