@@ -25,7 +25,7 @@
 # | `OSMFilters.HIGHWAY` | All `highway=*` ways, excluding areas, abandoned / planned / raceway tags |
 # | `OSMFilters.WATERWAY` | All `waterway=*` ways |
 # | `OSMFilters.WATER_BODY` | Closed water features: ponds, lakes, reservoirs, detention/retention basins |
-# | any string | Raw Overpass QL tag-filter (e.g. `'["amenity"="restaurant"]'`) |
+# | any string | Raw Overpass QL tag-filter (e.g. `'["leisure"="park"]'`); add `include_nodes=True` for point features |
 #
 # The return value is a **GeoJSON `FeatureCollection` dict** — standards-compliant
 # and directly consumable by any geospatial library.  Each feature carries the
