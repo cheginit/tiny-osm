@@ -2,12 +2,37 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 
 from tiny_osm.exceptions import ValidationError
 
 OVERPASS_SERVER_TIMEOUT = 180  # seconds the server spends executing the query
 _MAX_QUERY_AREA_M2 = 50_000 * 50_000  # 2 500 km²
+# Overpass holds no history before this; an earlier date silently returns this state.
+_HISTORY_START = dt.datetime(2012, 9, 12, 6, 55, tzinfo=dt.UTC)
+
+
+def overpass_date(value: str | dt.date) -> str:
+    """Return *value* as Overpass's ``YYYY-MM-DDThh:mm:ssZ``; a time without a zone is UTC."""
+    if isinstance(value, str):
+        try:
+            value = dt.datetime.fromisoformat(value)
+        except ValueError:
+            msg = f"date must be an ISO 8601 date or date and time, got {value!r}"
+            raise ValidationError(msg) from None
+    if not isinstance(value, dt.date):  # pyright: ignore[reportUnnecessaryIsInstance] - untyped callers
+        msg = f"date must be a string, date, or datetime, got {type(value).__name__}"
+        raise ValidationError(msg)
+    if not isinstance(value, dt.datetime):
+        value = dt.datetime.combine(value, dt.time())
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=dt.UTC)
+    value = value.astimezone(dt.UTC)
+    if not _HISTORY_START <= value <= dt.datetime.now(dt.UTC):
+        msg = f"date must lie between {_HISTORY_START:%Y-%m-%dT%H:%M:%SZ} and now, got {value}"
+        raise ValidationError(msg)
+    return f"{value:%Y-%m-%dT%H:%M:%SZ}"
 
 
 def _bbox_area_m2(left: float, bottom: float, right: float, top: float) -> float:
@@ -66,9 +91,13 @@ def build_overpass_query(
     osm_filter: str,
     *,
     include_nodes: bool = False,
+    date: str | None = None,
 ) -> str:
+    """Build the query; *date* is an :func:`overpass_date` string."""
     bbox_str = f"{bottom},{left},{top},{right}"
     settings = f"[out:json][timeout:{OVERPASS_SERVER_TIMEOUT}]"
+    if date is not None:
+        settings += f'[date:"{date}"]'
     # `out geom;` embeds coordinates inline, so no node recursion is needed.
     types = ("node", "way", "relation") if include_nodes else ("way", "relation")
     statements = "".join(f"{t}{osm_filter}({bbox_str});" for t in types)

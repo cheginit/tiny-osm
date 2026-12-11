@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 
 import pytest
@@ -10,6 +11,7 @@ import tiny_osm
 from tiny_osm._query import (
     _bbox_area_m2,
     build_overpass_query,
+    overpass_date,
     subdivide_bbox,
     validate_bbox,
 )
@@ -99,6 +101,38 @@ class TestBuildOverpassQuery:
         q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, '["a"]', include_nodes=True)
         bbox = "(30.25,-97.75,30.3,-97.7);"
         assert f'(node["a"]{bbox}way["a"]{bbox}relation["a"]{bbox});' in q
+
+
+class TestOverpassDate:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("2015-01-01", "2015-01-01T00:00:00Z"),
+            ("2015-01-01T12:30:05Z", "2015-01-01T12:30:05Z"),
+            ("2015-01-01T12:30:05.9+02:00", "2015-01-01T10:30:05Z"),
+            (dt.date(2015, 1, 1), "2015-01-01T00:00:00Z"),
+            (dt.datetime(2015, 1, 1, 6), "2015-01-01T06:00:00Z"),
+        ],
+    )
+    def test_formats_utc(self, value, expected):
+        assert overpass_date(value) == expected
+
+    @pytest.mark.parametrize(
+        ("value", "match"),
+        [
+            ("01/02/2015", "ISO 8601"),
+            (20150101, "string, date, or datetime"),
+            ("2012-09-12T06:54:59Z", "between"),
+            (dt.datetime.now(dt.UTC) + dt.timedelta(days=1), "between"),
+        ],
+    )
+    def test_bad_date_raises(self, value, match):
+        with pytest.raises(tiny_osm.ValidationError, match=match):
+            overpass_date(value)
+
+    def test_date_setting_in_query(self):
+        q = build_overpass_query(0, 0, 1, 1, '["a"]', date="2015-01-01T00:00:00Z")
+        assert q.startswith('[out:json][timeout:180][date:"2015-01-01T00:00:00Z"];')
 
 
 def test_validation_error_is_a_value_error():

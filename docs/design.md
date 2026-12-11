@@ -198,6 +198,20 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     only.
 - **Rejected:** querying nodes always, which adds points to every preset's answer.
 
+### D-15: A snapshot date
+
+- **Status:** accepted, 2026-12-10.
+- **Decision:** `fetch(..., date=...)` takes an ISO 8601 string, a `date`, or a
+    `datetime`, reads a time without a zone as UTC, and adds Overpass's
+    `[date:"YYYY-MM-DDThh:mm:ssZ"]` setting to each query. A malformed date, one before
+    2012-09-12 06:55 UTC, or one in the future raises `ValidationError` (D-12).
+- **Why:** The same call on another day returns different features, so a model built
+    from OSM cannot be rebuilt without a fixed snapshot. Overpass rejects any other date
+    format with HTTP 400 (probed on maps.mail.ru, 2026-12-10), and the Overpass QL guide
+    says an earlier date returns the 2012-09-12 state without saying so.
+- **Limits:** History queries run slower: on 2026-12-10 a 2013 restaurant count timed
+    out on maps.mail.ru while the same query without a date answered at once.
+
 ## Lessons
 
 ### L-01: An HTML error page aborted every fetch

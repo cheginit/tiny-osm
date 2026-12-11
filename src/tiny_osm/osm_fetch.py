@@ -8,12 +8,15 @@ deduplicated by ``(type, id)``, and converted to valid GeoJSON.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tiny_osm._geojson import elements_to_features
-from tiny_osm._query import build_overpass_query, subdivide_bbox, validate_bbox
+from tiny_osm._query import build_overpass_query, overpass_date, subdivide_bbox, validate_bbox
 from tiny_osm._transport import fetch_one_query, resolve_servers
 from tiny_osm.exceptions import OverpassError
+
+if TYPE_CHECKING:
+    import datetime as dt
 
 __all__ = ["OSMFilters", "fetch"]
 
@@ -50,6 +53,7 @@ def fetch(
     *,
     servers: Sequence[str] | None = None,
     include_nodes: bool = False,
+    date: str | dt.date | None = None,
 ) -> dict[str, Any]:
     """Fetch OSM data within a bounding box as a GeoJSON FeatureCollection.
 
@@ -80,6 +84,13 @@ def fetch(
         Defaults to ``False``: ways and relations only, so the presets return no
         crossings, signals, or dams.  Point-mapped features such as shops and
         restaurants need ``True``.
+    date : str, datetime.date, or datetime.datetime, optional
+        Fetch OSM as it stood at this time, for a result that does not change
+        between runs.  A string is ISO 8601 (``"2024-01-01"`` or
+        ``"2024-01-01T12:00:00Z"``), a time without a zone is UTC, and a date
+        means its midnight.  Overpass holds history from 2012-09-12 06:55 UTC on.
+        Defaults to the current data.  History queries run slower on the
+        servers.
 
     Returns
     -------
@@ -91,8 +102,9 @@ def fetch(
     Raises
     ------
     ValidationError
-        If the bounding box is invalid, ``servers`` is empty, or a server is not an
-        http or https URL. It subclasses ``ValueError``.
+        If the bounding box is invalid, ``servers`` is empty, a server is not an
+        http or https URL, or ``date`` is malformed, before 2012-09-12 06:55 UTC,
+        or in the future. It subclasses ``ValueError``.
     OverpassError
         If all Overpass mirrors fail to return a response.
 
@@ -112,11 +124,12 @@ def fetch(
     """
     validate_bbox(left, bottom, right, top)
     servers = resolve_servers(servers)
+    stamp = None if date is None else overpass_date(date)
 
     filters = [osm_filter] if isinstance(osm_filter, str) else list(osm_filter)
     tiles = subdivide_bbox(left, bottom, right, top)
     queries = [
-        build_overpass_query(*tile, f, include_nodes=include_nodes)
+        build_overpass_query(*tile, f, include_nodes=include_nodes, date=stamp)
         for tile in tiles
         for f in filters
     ]
