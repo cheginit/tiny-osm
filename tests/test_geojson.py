@@ -230,6 +230,13 @@ class TestAssembleRings:
         assert all(len(ring) == 5 and ring[0] == ring[-1] for ring in rings)
         assert all(len({tuple(pt) for pt in ring}) == 4 for ring in rings)
 
+    def test_closed_way_through_a_vertex_twice_is_split(self):
+        figure8 = [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [1, 2], [1, 1], [0, 1], [0, 0]]
+        assert sorted(_assemble_rings([figure8])) == [
+            [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
+            [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]],
+        ]
+
     def test_back_and_forth_fragments_make_no_ring(self):
         assert _assemble_rings([[[0, 0], [1, 0]], [[1, 0], [0, 0]]]) == []
 
