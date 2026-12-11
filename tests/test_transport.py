@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import time
 from unittest.mock import MagicMock, patch
 
 import httpx2
+import msgspec
 import pytest
 
+from tiny_osm import _transport
 from tiny_osm._transport import (
     _COOLDOWN_UNTIL,
     _client,
     _is_retryable,
     _overpass_pause,
+    _read_answer,
     fetch_one_query,
 )
 
@@ -424,3 +428,29 @@ def test_client_identifies_tiny_osm():
         _client(_MIRROR).close()
     assert headers["User-Agent"].startswith("tiny-osm")
     assert "github.com/cheginit/tiny-osm" in headers["Referer"]
+
+
+@pytest.mark.parametrize("loads", [json.loads, msgspec.json.decode], ids=["json", "msgspec"])
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (
+            b'{"elements": [{"type": "way", "id": 1}]}',
+            ({"elements": [{"type": "way", "id": 1}]}, None),
+        ),
+        (
+            b'{"elements": [], "remark": "runtime error: timeout"}',
+            ({"elements": [], "remark": "runtime error: timeout"}, "runtime error: timeout"),
+        ),
+        (
+            b"<html><p><strong>Error</strong>: rate_limited</p></html>",
+            (None, "Error: rate_limited"),
+        ),
+        (b"", (None, "")),
+        (b'{"elements": [', (None, '{"elements": [')),
+    ],
+)
+def test_both_decoders_read_answers_alike(monkeypatch, loads, content, expected):
+    # msgspec is optional, so each decoder's errors must reach the same failover path.
+    monkeypatch.setattr(_transport, "_json_loads", loads)
+    assert _read_answer(httpx2.Response(200, content=content)) == expected

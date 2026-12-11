@@ -53,6 +53,8 @@ dev = [
 ]
 test = [
   "coverage[toml]",
+  # The optional faster JSON decoder; tests/test_transport.py runs both decoders.
+  "msgspec>=0.20,<1",
   "pytest",
   "pytest-cov",
   "pytest-sugar",
