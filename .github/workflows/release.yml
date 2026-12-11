@@ -13,6 +13,8 @@ permissions: {}
 jobs:
   release-notes:
     name: Create release notes
+    # After PyPI accepts the package, so a failed build never leaves a public release.
+    needs: [publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write  # create the GitHub release
@@ -75,7 +77,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [build, release-notes]
+    needs: [build]
     runs-on: ubuntu-latest
     environment:
       name: pypi
