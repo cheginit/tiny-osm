@@ -36,9 +36,13 @@ def overpass_date(value: str | dt.date) -> str:
 
 
 def _bbox_area_m2(left: float, bottom: float, right: float, top: float) -> float:
-    """Approximate bounding box area via an equirectangular projection."""
+    """Upper bound on the bbox area: its width taken at the latitude nearest the equator.
+
+    Any n x n tile of the box then has at most a 1/n² share of this bound.
+    """
+    widest = 0.0 if bottom <= 0 <= top else min(abs(bottom), abs(top))
     lat_m = (top - bottom) * 111_320.0
-    lon_m = (right - left) * 111_320.0 * math.cos(math.radians((bottom + top) / 2))
+    lon_m = (right - left) * 111_320.0 * math.cos(math.radians(widest))
     return abs(lat_m * lon_m)
 
 
@@ -50,18 +54,10 @@ def subdivide_bbox(
     if area <= _MAX_QUERY_AREA_M2:
         return [(left, bottom, right, top)]
     n = math.ceil(math.sqrt(area / _MAX_QUERY_AREA_M2))
-    lon_step = (right - left) / n
-    lat_step = (top - bottom) / n
-    return [
-        (
-            left + i * lon_step,
-            bottom + j * lat_step,
-            left + (i + 1) * lon_step,
-            bottom + (j + 1) * lat_step,
-        )
-        for i in range(n)
-        for j in range(n)
-    ]
+    # The last edge is the bbox's own, so float steps cannot overshoot it (past 180).
+    xs = [left + i * (right - left) / n for i in range(n)] + [right]
+    ys = [bottom + j * (top - bottom) / n for j in range(n)] + [top]
+    return [(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(n) for j in range(n)]
 
 
 def validate_bbox(left: float, bottom: float, right: float, top: float) -> None:
