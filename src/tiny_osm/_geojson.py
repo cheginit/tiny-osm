@@ -258,14 +258,32 @@ def _on_ring(ring: list[list[float]], point: list[float]) -> bool:
     return False
 
 
-def _ring_holds(outer: list[list[float]], inner: list[list[float]]) -> bool:
+def _ring_holds(
+    outer: list[list[float]],
+    inner: list[list[float]],
+    touching: list[list[float]] | None = None,
+) -> bool:
     """Return ``True`` if *inner* lies inside *outer*.
 
     Vertices on *outer*'s edge prove nothing either way, so at least one vertex must
-    lie strictly inside and none strictly outside.
+    lie strictly inside and none strictly outside.  *touching* lists *inner*'s vertices
+    on *outer*'s edges when the caller has them.
     """
-    off_edge = [p for p in inner[:-1] if not _on_ring(outer, p)]
+    if touching is None:
+        touching = [p for p in inner[:-1] if _on_ring(outer, p)]
+    off_edge = [p for p in inner[:-1] if p not in touching]
     return bool(off_edge) and all(_ring_contains_point(outer, p) for p in off_edge)
+
+
+def _holder(
+    outers: list[list[list[float]]], inner: list[list[float]]
+) -> tuple[int, list[list[float]]] | None:
+    """First of *outers* that holds *inner*, as its index and *inner*'s vertices on its edges."""
+    for i, outer in enumerate(outers):
+        touching = [p for p in inner[:-1] if _on_ring(outer, p)]
+        if _ring_holds(outer, inner, touching):
+            return i, touching
+    return None
 
 
 def _add_loops(
@@ -328,14 +346,30 @@ def _edge(a: list[float], b: list[float]) -> frozenset[tuple[float, float]]:
     return frozenset(((a[0], a[1]), (b[0], b[1])))
 
 
+def _with_vertices(ring: list[list[float]], points: list[list[float]]) -> list[list[float]]:
+    """*ring* with each of *points* that lies inside one of its edges inserted there."""
+    refined = [ring[0]]
+    for a, b in pairwise(ring):
+        between = [p for p in points if p not in (a, b) and _on_ring([a, b], p)]
+        between.sort(key=lambda p: abs(p[0] - a[0]) + abs(p[1] - a[1]))
+        refined += [*between, b]
+    return refined
+
+
 def _cut_shared_edges(
-    outer: list[list[float]], inner: list[list[float]]
+    outer: list[list[float]], inner: list[list[float]], touching: list[list[float]]
 ) -> list[list[list[float]]] | None:
     """Rings of *outer* minus *inner* when they share an edge, else ``None``.
 
     A hole on its shell's boundary is an invalid polygon, so the shared edges cancel
     and the remaining edges of both rings re-stitch into the shell's new boundary.
+    Each ring first gains the other's vertices that lie on its edges (*touching* holds
+    *inner*'s), so a shared stretch cancels however the two ways split it.
     """
+    if len(touching) < 2:
+        return None  # an edge on the shell needs two hole vertices on it
+    outer = _with_vertices(outer, touching)
+    inner = _with_vertices(inner, outer[:-1])
     shared = {_edge(a, b) for a, b in pairwise(outer)} & {_edge(a, b) for a, b in pairwise(inner)}
     if not shared:
         return None
@@ -354,19 +388,24 @@ def _build_polygons(
     # an island in a lake). An island whose shell is the lake's hole holds no vertex of
     # that hole strictly inside, so the hole passes on to the lake.
     outers = sorted(outer_rings, key=_ring_area)
-    holes: list[list[list[float]]] = []
+    placed: list[tuple[list[list[float]], int | None]] = []
+    cut = False
     for inner in inner_rings:
-        idx = next((i for i, outer in enumerate(outers) if _ring_holds(outer, inner)), None)
-        pieces = None if idx is None else _cut_shared_edges(outers[idx], inner)
-        if idx is None or pieces is None:
-            holes.append(inner)
+        found = _holder(outers, inner)
+        pieces = None if found is None else _cut_shared_edges(outers[found[0]], inner, found[1])
+        if found is None or pieces is None:
+            placed.append((inner, None if found is None else found[0]))
         else:
-            outers[idx : idx + 1] = pieces
-    outers.sort(key=_ring_area)
+            outers[found[0] : found[0] + 1] = pieces
+            cut = True
+    if cut:  # the shells changed, so place the remaining holes again
+        outers.sort(key=_ring_area)
+        placed = [
+            (inner, None if (f := _holder(outers, inner)) is None else f[0]) for inner, _ in placed
+        ]
 
     polygons = [[ring] for ring in outers]
-    for inner in holes:
-        idx = next((i for i, outer in enumerate(outers) if _ring_holds(outer, inner)), None)
+    for inner, idx in placed:
         if idx is None:
             logger.debug(f"relation {relation_id}: inner ring lies in no outer ring")
         else:
