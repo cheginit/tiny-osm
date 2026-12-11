@@ -49,7 +49,7 @@ import tiny_osm
 from tiny_osm import OSMFilters
 
 # %%
-# ~5 km x 5 km box centred on downtown Austin, TX
+# ~5 km x 5 km box centered on downtown Austin, TX
 BBOX = (-97.775, 30.245, -97.725, 30.295)
 highways_fc = tiny_osm.fetch(*BBOX, osm_filter=OSMFilters.HIGHWAY)
 waterways_fc = tiny_osm.fetch(*BBOX, osm_filter=OSMFilters.WATERWAY)
@@ -80,7 +80,7 @@ water_bodies = gpd.GeoDataFrame.from_features(water_bodies_fc, crs=4326)
 # |---|---|
 # | `motorway`, `trunk`, `primary` | Arterial / major roads |
 # | `secondary`, `tertiary` | Collector streets |
-# | `residential`, `living_street` | Neighbourhood roads |
+# | `residential`, `living_street` | Neighborhood roads |
 # | `footway`, `path`, `steps`, `pedestrian` | Pedestrian-only infrastructure |
 # | `cycleway` | Dedicated bike lanes |
 # | `service` | Driveways, parking aisles, alleys |
@@ -154,7 +154,7 @@ plt.show()
 # %% [markdown]
 # ## 5 · Waterway detail
 #
-# Rivers and named waterways coloured by `waterway` tag type.
+# Rivers and named waterways colored by `waterway` tag type.
 
 # %%
 if "name" not in rivers.columns:

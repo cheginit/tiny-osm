@@ -41,9 +41,9 @@ The script prints one Markdown row per change (package, before, after, environme
 the change count on stderr; a report with no changes prints `0 package changes`. A row
 with the same version on both sides is a build-string change. The hook log names each
 hook that moved (`updating v0.16.10 -> v0.17.1`). Mark the changes to the runtime
-dependencies, `[project] dependencies` in `pyproject.toml` (`httpx2` and `h2`), since
-reviewers read those first. When neither `pixi.lock` nor `.pre-commit-config.yaml`
-changed, report that, delete the branch, and stop.
+dependencies, `[project] dependencies` in `pyproject.toml` (`httpx2`), since reviewers
+read those first. When neither `pixi.lock` nor `.pre-commit-config.yaml` changed, report
+that, delete the branch, and stop.
 
 ## 3. Gate
 
