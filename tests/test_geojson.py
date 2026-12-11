@@ -274,6 +274,29 @@ class TestAssembleRings:
         assert feat["geometry"]["type"] == "Polygon"
         assert [_ring_area(r) for r in feat["geometry"]["coordinates"]] == [16, 1.5]
 
+    @pytest.mark.parametrize(
+        ("self_touching", "between", "expected"),
+        [
+            # A hole member around the nested loop: the loop is an island in that hole.
+            ("outer", ("inner", [(0, 0), (4, 1), (1, 4), (0, 0)]), [[1.5], [100, 7.5]]),
+            # An island member around the nested loop of a hole: the loop is the island's hole.
+            ("inner", ("outer", [(0, 0), (4, 1), (1, 4), (0, 0)]), [[7.5, 1.5], [400, 100]]),
+        ],
+    )
+    def test_nested_loop_keeps_its_role_inside_a_ring_between(
+        self, self_touching, between, expected
+    ):
+        way = [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0), (2, 1), (1, 2), (0, 0)]
+        members = [_member(self_touching, way), _member(*between)]
+        if self_touching == "inner":
+            members.append(_member("outer", [(-5, -5), (15, -5), (15, 15), (-5, 15), (-5, -5)]))
+        rel = {"type": "relation", "id": 2, "tags": {"type": "multipolygon"}}
+        feat = _relation_to_feature({**rel, "members": members})
+        assert feat is not None
+        assert feat["geometry"]["type"] == "MultiPolygon"
+        areas = [[_ring_area(r) for r in polygon] for polygon in feat["geometry"]["coordinates"]]
+        assert areas == expected
+
     @pytest.mark.parametrize("scale", [1e-7, 1e-5, 1.0])
     def test_ring_area_holds_at_centimeter_scale(self, scale):
         x, y = -97.123456789, 30.987654321
