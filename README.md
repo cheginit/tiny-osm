@@ -48,6 +48,10 @@ Or with conda/pixi:
 pixi add tiny-osm
 ```
 
+> **Tip:** If [`msgspec`](https://github.com/jcrist/msgspec) is installed, `tiny-osm`
+> uses it to decode Overpass answers, about twice as fast as the standard library. On a
+> 250 MB answer that saves about 0.8 s, so it matters only for large areas.
+
 ## Usage
 
 ```python

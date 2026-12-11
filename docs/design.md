@@ -38,18 +38,25 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 ### D-01: One runtime dependency, httpx2
 
-- **Status:** accepted, 2026-12-10; optional orjson dropped 2026-12-11.
+- **Status:** accepted, 2026-12-10; optional decoder changed to msgspec 2026-12-11.
 - **Decision:** `httpx2`, Pydantic's maintained fork of httpx, is the only runtime
-    dependency. The standard library's `json` decodes responses.
+    dependency. `msgspec` decodes responses when it is installed, and the standard
+    library's `json` otherwise.
 - **Why:** The package exists for small installs. httpx2's 2.0 release renamed the
     package and changed no other public API.
-- **Rejected:** httpx, which tiny-osm used through 0.1.0. orjson (or msgspec) as an
-    optional faster decoder: on a 10.9 MB answer it saved about 35 ms of 67 ms, well
-    under 1% of a fetch that waits seconds on the server, and orjson 3.13.0 carried four
-    advisories with no fixed release (GHSA-8w9h-qcf8-jg86, GHSA-gxwc-9pfr-x84p,
-    GHSA-xx49-6mph-j9xm, GHSA-x24x-6cph-g679).
+- **Why msgspec:** on mock answers built from a real one, `json` decodes 6.3 ms per MB
+    and msgspec 3.2 ms per MB, with the lowest peak memory of the three; at 250 MB that
+    saves 0.8 s of the 4.5 s spent after download.
+- **Rejected:** httpx, which tiny-osm used through 0.1.0. orjson as the optional
+    decoder: as fast as msgspec but with the highest peak memory, and orjson 3.13.0
+    carried four advisories with no fixed release (GHSA-8w9h-qcf8-jg86,
+    GHSA-gxwc-9pfr-x84p, GHSA-xx49-6mph-j9xm, GHSA-x24x-6cph-g679). msgspec as a
+    required dependency: the saving is small next to the download, and msgspec is still
+    0.x.
 - **Limits:** httpx2 verifies TLS against the operating system's trust store
-    (truststore), where httpx used certifi.
+    (truststore), where httpx used certifi. msgspec rejects a number beyond the float
+    range, which `json` reads as infinity, so such an answer fails over to the next
+    mirror; Overpass does not send one.
 
 ### D-02: Blocking API, one request at a time
 
