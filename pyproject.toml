@@ -47,7 +47,7 @@ dev = [
   "jupytext",
   "matplotlib",
   "nbconvert",
-  # The optional fast JSON decoder that osm_fetch picks up when installed.
+  # The optional fast JSON decoder that _transport picks up when installed.
   "orjson",
   "pyproj",
   { include-group = "test" },

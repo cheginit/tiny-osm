@@ -1,6 +1,6 @@
 """Convert Overpass API responses into GeoJSON Features.
 
-The Overpass queries built by :mod:`tiny_osm.osm_fetch` use ``out geom;``,
+The Overpass queries built by :mod:`tiny_osm._query` use ``out geom;``,
 so every way and every relation member already carries its lat/lon
 coordinates inline - no secondary node-ID lookup is needed.
 

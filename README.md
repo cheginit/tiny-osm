@@ -86,12 +86,12 @@ it.
 
 ### Filters
 
-| `osm_filter`            | What it queries                                                             |
-| ----------------------- | --------------------------------------------------------------------------- |
-| `OSMFilters.HIGHWAY`    | `highway=*` ways (excluding areas, abandoned, planned, raceway)             |
-| `OSMFilters.WATERWAY`   | `waterway=*` ways                                                           |
-| `OSMFilters.WATER_BODY` | Closed water features: ponds, lakes, reservoirs, detention/retention basins |
-| any string              | Raw Overpass QL tag-filter (e.g. `'["amenity"="restaurant"]'`)              |
+| `osm_filter`            | What it queries                                                    |
+| ----------------------- | ------------------------------------------------------------------ |
+| `OSMFilters.HIGHWAY`    | `highway=*` ways (excluding areas, abandoned, planned, raceway)    |
+| `OSMFilters.WATERWAY`   | `waterway=*` ways                                                  |
+| `OSMFilters.WATER_BODY` | Water bodies: ponds, lakes, reservoirs, detention/retention basins |
+| any string              | Raw Overpass QL tag-filter (e.g. `'["amenity"="restaurant"]'`)     |
 
 Each filter queries ways and relations. Only `type=multipolygon` and `type=boundary`
 relations become features; routes, waterway relations, and other types are dropped, so a
