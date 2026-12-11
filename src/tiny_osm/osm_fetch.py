@@ -83,8 +83,8 @@ def fetch(
     include_nodes : bool, optional
         Also fetch tagged nodes that match the filter, as ``Point`` features.
         Defaults to ``False``: ways and relations only, so the presets return no
-        crossings, signals, or dams.  Point-mapped features such as shops and
-        restaurants need ``True``.
+        crossings, signals, or other features mapped as a single node.  Shops and
+        restaurants are mostly mapped that way and need ``True``.
     date : str, datetime.date, or datetime.datetime, optional
         Fetch OSM as it stood at this time, for a result that does not change
         between runs.  A string is ISO 8601 (``"2024-01-01"`` or

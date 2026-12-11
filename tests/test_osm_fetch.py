@@ -30,7 +30,8 @@ class TestQueryOsmByBbox:
         assert osm_streets_result["type"] == "FeatureCollection"
         features = osm_streets_result["features"]
         assert len(features) > 0
-        # Streets should produce LineString (and occasionally tagged Point) features
+        # Streets are ways, so they come back mostly as LineStrings (a closed area-like
+        # highway, such as an elevator, as a Polygon); nodes need include_nodes=True
         geom_types = {f["geometry"]["type"] for f in features}
         assert "LineString" in geom_types
         # Every feature carries osm_type and osm_id in properties
