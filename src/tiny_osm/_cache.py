@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tiny_osm._logging import logger
+from tiny_osm.exceptions import ValidationError
 
 _CACHE_ENV = "TINY_OSM_CACHE_DIR"
 
@@ -18,7 +19,11 @@ def resolve_cache_dir(cache_dir: str | os.PathLike[str] | None) -> Path | None:
     """Return the cache directory from *cache_dir*, then ``TINY_OSM_CACHE_DIR``, else ``None``."""
     if cache_dir is None:
         cache_dir = os.environ.get(_CACHE_ENV, "").strip() or None
-    return None if cache_dir is None else Path(cache_dir).expanduser()
+        return None if cache_dir is None else Path(cache_dir).expanduser()
+    if not os.fspath(cache_dir).strip():
+        msg = "cache_dir must name a directory"
+        raise ValidationError(msg)
+    return Path(cache_dir).expanduser()
 
 
 def _path(cache_dir: Path, query: str) -> Path:

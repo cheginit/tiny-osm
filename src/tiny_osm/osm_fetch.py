@@ -112,8 +112,8 @@ def fetch(
     ------
     ValidationError
         If the bounding box is invalid, ``servers`` is empty, a server is not an
-        http or https URL, or ``date`` is malformed, before 2012-09-12 06:55 UTC,
-        or in the future. It subclasses ``ValueError``.
+        http or https URL, ``date`` is malformed, before 2012-09-12 06:55 UTC, or
+        in the future, or ``cache_dir`` is empty. It subclasses ``ValueError``.
     OverpassError
         If all Overpass mirrors fail to return a response.
     OSError

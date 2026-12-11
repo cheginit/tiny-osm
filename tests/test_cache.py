@@ -59,6 +59,13 @@ def test_env_variable_sets_cache_dir(posts, tmp_path, monkeypatch):
     assert len(posts) == 1
 
 
+@pytest.mark.parametrize("cache_dir", ["", "  "])
+def test_empty_cache_dir_is_rejected(posts, cache_dir):
+    with pytest.raises(tiny_osm.ValidationError, match="cache_dir"):
+        tiny_osm.fetch(*_BBOX, '["highway"]', servers=[_MIRROR], cache_dir=cache_dir)
+    assert posts == []
+
+
 def test_no_cache_by_default(posts, monkeypatch):
     monkeypatch.delenv("TINY_OSM_CACHE_DIR", raising=False)
     _fetch()
