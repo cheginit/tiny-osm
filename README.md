@@ -36,6 +36,8 @@ downstream tool such as `geopandas`, `shapely`, or even a JavaScript map library
 
 ## Installation
 
+`tiny-osm` needs Python 3.12 or later.
+
 ```console
 pip install tiny-osm
 ```
@@ -91,13 +93,24 @@ it.
 | `OSMFilters.WATER_BODY` | Closed water features: ponds, lakes, reservoirs, detention/retention basins |
 | any string              | Raw Overpass QL tag-filter (e.g. `'["amenity"="restaurant"]'`)              |
 
+Each filter queries ways and relations. Pass `include_nodes=True` to also get tagged
+nodes, which is how most shops, restaurants, and other points of interest are mapped.
+
 ### What it handles
 
-- Auto-subdivides large bounding boxes into tiles
-- Retries across multiple Overpass API mirrors with automatic failover
-- Assembles multi-polygon relations (ring stitching, hole assignment)
-- Deduplicates elements across tile boundaries
-- Applies the OSM polygon-features rule tree (area=yes/no, coastline exceptions, etc.)
+- Splits a bounding box over 2,500 km² into tiles and deduplicates the elements that
+    come back from more than one tile.
+- Tries the next Overpass mirror when one is busy or down, refuses the query, or answers
+    with an error page or a JSON error. After a 429 it leaves that mirror alone for 30
+    s, and after three failed rounds it raises `tiny_osm.OverpassError`.
+- Assembles multipolygon relations: stitches rings from their member ways, splits a ring
+    that passes through a vertex twice, puts each hole in the innermost shell around it,
+    and cuts a hole that shares an edge with its shell into the shell.
+- Winds rings as RFC 7946 asks (shells counterclockwise, holes clockwise) and applies
+    the OSM polygon-features rules (area=yes/no, coastline exceptions, etc.) to closed
+    ways.
+- Raises `tiny_osm.ValidationError`, a `ValueError`, for a bad bounding box, server
+    list, or date before sending any request.
 
 ### Overpass servers
 
@@ -115,6 +128,17 @@ fc = tiny_osm.fetch(
 
 ```bash
 export TINY_OSM_SERVERS="https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass-api.de/api/interpreter"
+```
+
+### Logging
+
+`tiny-osm` logs to its own `tiny_osm` logger, which does not reach the root logger. The
+console shows warnings by default; `configure_logger` shows more, such as each mirror
+switch, or writes to a file.
+
+```python
+tiny_osm.configure_logger(verbose=True)  # DEBUG and up on the console
+tiny_osm.configure_logger(file="tiny_osm.log")  # also write to a file
 ```
 
 ## Contributing
