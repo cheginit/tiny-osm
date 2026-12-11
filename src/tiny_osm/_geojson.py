@@ -218,17 +218,20 @@ def _split_at_repeats(ring: list[list[float]]) -> list[list[list[float]]]:
 def _assemble_rings(ways: list[list[list[float]]]) -> list[list[list[float]]]:
     """Stitch a list of way coordinate sequences into closed rings.
 
-    Ways that arrive already closed pass through unchanged.  Open ways are joined by
-    shared endpoints, preferring a way that closes the chain, then one at its tail, so
-    rings that touch at a vertex stay apart.  A chain that still passes through a vertex
-    twice is split there.  Fragments that cannot be closed are logged and dropped.
+    Open ways are joined by shared endpoints, preferring a way that closes the chain,
+    then one at its tail, so rings that touch at a vertex stay apart.  A closed way or
+    chain that passes through a vertex twice is split there.  Fragments that cannot be
+    closed are logged and dropped.
     """
     closed: list[list[list[float]]] = []
     remaining: list[list[list[float]]] = []
     for way in ways:
         if len(way) < 2:
             continue
-        (closed if _is_closed(way) else remaining).append(way)
+        if _is_closed(way):
+            closed.extend(ring for ring in _split_at_repeats(way) if _is_closed(ring))
+        else:
+            remaining.append(way)
 
     while remaining:
         chain = list(remaining.pop(0))
