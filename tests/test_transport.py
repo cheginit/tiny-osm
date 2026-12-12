@@ -419,7 +419,8 @@ class TestRateLimitCooldown:
         ):
             assert fetch_one_query("q", [_MIRROR_B]) == {"elements": []}
         (waited,), _ = mock_sleep.call_args
-        assert 29 < waited <= 30
+        # (t + 30) - t can round above 30 when the clock has not ticked (Windows).
+        assert 29 < waited <= 30 + 1e-6
 
 
 def test_client_identifies_tiny_osm():
