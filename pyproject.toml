@@ -84,6 +84,16 @@ version.source = "vcs"
 build.targets.wheel.packages = [
   "src/tiny_osm",
 ]
+build.targets.sdist.include = [
+  "/AUTHORS.md",
+  "/CHANGELOG.md",
+  "/src/tiny_osm",
+  "/tests",
+]
+# Reads repo tooling the sdist does not ship.
+build.targets.sdist.exclude = [
+  "/tests/test_release_config.py",
+]
 
 [tool.pixi.workspace]
 channels = [ "conda-forge" ]
