@@ -726,6 +726,8 @@ class _Chains:
         self._add(ring, start, len(ring) - 1, kind)
         self.closed = ring[0] == ring[-1]
         self.spans: _Spans | None = None
+        # Every chain's x range, upright ones included, built on the first `holds`.
+        self.columns: _Spans | None = None
         self.scans = 0
 
     def apart(self, c: int, d: int) -> bool:
@@ -743,9 +745,11 @@ class _Chains:
     def holds(self, point: _Point) -> bool:
         """Whether *point* lies on the ring."""
         x, y = point
-        for pts, _, _ in self.chains:
-            (x0, y0), (x1, y1) = pts[0], pts[-1]
-            if x0 <= x <= x1 and min(y0, y1) <= y <= max(y0, y1):
+        if self.columns is None:
+            self.columns = _Spans([(c[0][0][0], c[0][-1][0], i) for i, c in enumerate(self.chains)])
+        for i in self.columns.holding(x):
+            pts = self.chains[i][0]
+            if min(pts[0][1], pts[-1][1]) <= y <= max(pts[0][1], pts[-1][1]):
                 edges = pairwise(
                     islice(pts, max(bisect_left(pts, x, key=lambda p: p[0]) - 1, 0), None)
                 )
