@@ -483,3 +483,19 @@ def test_vertex_within_ulps_of_its_own_ring_splits_it(reverse):
     """(3, 0.3) lies just off the first edge, which the edge into it crosses within ulps."""
     relation = _relation([("outer", _LOBES[::-1] if reverse else _LOBES)])
     _check(relation, _reference(relation))
+
+
+@pytest.mark.xfail(
+    reason="edges on one decimal line lie on two binary lines and put two points on the "
+    "edge they cross (D-03 limits)",
+    strict=True,
+)
+def test_edges_on_one_decimal_line_cross_another_edge_at_one_point():
+    def shear(ring: _Coords) -> _Coords:
+        return [(round(x + 0.1 * y, 7), y) for x, y in ring]
+
+    other, hole = _box(1.5, 2.1, 2, 5.9), _box(0.25, 3.6, 3.75, 5)
+    relation = _relation(
+        [("outer", shear(_NOTCHED)), ("outer", shear(other)), ("inner", shear(hole))]
+    )
+    _check(relation, _reference(relation))

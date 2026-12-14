@@ -103,9 +103,14 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     dependency for assembly: its 2.2 MB wheel pulls in numpy's 15 MB, against D-01.
 - **Limits:** edges that cross, which only invalid input has, split at the exact
     crossing of their lines, rounded, so edges along one line put one point on the edge
-    they cross; no test covers three edges on different lines crossing at one point. An
-    inner ring held by an outer ring that it pokes out of keeps only its part inside the
-    outer rings.
+    they cross; no test covers three edges on different lines crossing at one point.
+    Whether edges cross, and whether a ring's vertex lies on its own edge, is decided on
+    the binary coordinates. Edges on one line in decimal can lie on two lines in binary,
+    such as those along x = 1.5 + 0.1y at seven decimals; they put two points an ulp
+    apart on an edge they cross, which can change the fill while it stays valid: an
+    expected failure in `tests/test_even_odd.py` of area 17.7 fills 20.15. An inner ring
+    held by an outer ring that it pokes out of keeps only its part inside the outer
+    rings.
 
 ### D-04: Tiles of at most 2,500 km²
 
