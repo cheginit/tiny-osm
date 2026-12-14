@@ -257,7 +257,8 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 - **Status:** accepted, 2026-12-13.
 - **Decision:** `fetch(..., include_node_ids=True)` adds `osm_nodes`, the way's node ids
     in order, to the properties of each feature built from a way. Relation features get
-    none. The default, `False`, leaves properties as before.
+    none. The default, `False`, leaves properties as before. The name is reserved: an
+    OSM tag called `osm_nodes` is dropped from every feature.
 - **Why:** Ways that meet share a node id, so a caller building a street or waterway
     network can join them by id without snapping coordinates. `out geom` already sends
     each way's `nodes` beside its `geometry` (probed on overpass-api.de, 2026-12-13), so

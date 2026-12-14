@@ -153,7 +153,12 @@ def _make_feature(
         "type": "Feature",
         "id": f"{osm_type}/{osm_id}",
         "geometry": geometry,
-        "properties": {**tags, "osm_type": osm_type, "osm_id": osm_id},
+        # osm_nodes is reserved for include_node_ids, so an OSM tag of that name is dropped.
+        "properties": {
+            **{k: v for k, v in tags.items() if k != "osm_nodes"},
+            "osm_type": osm_type,
+            "osm_id": osm_id,
+        },
     }
 
 
