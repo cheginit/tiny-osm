@@ -1198,6 +1198,46 @@ def test_holes_inside_a_jagged_shell_place_in_linear_time():
     _grows_linearly(run, 8000)
 
 
+@pytest.mark.parametrize(
+    ("shells", "n", "parts"),
+    [
+        (
+            lambda n: [
+                [
+                    (0.0, i / 1e4),
+                    (1.0, 1 + i / 1e4),
+                    (1.0, 1 + (i + 0.5) / 1e4),
+                    (0.0, (i + 0.5) / 1e4),
+                ]
+                for i in range(n)
+            ],
+            800,
+            lambda n: n,
+        ),
+        (
+            lambda n: [[(0.0, 0.0), (1.0, i / 16), (1.0, (i + 0.5) / 16)] for i in range(n)],
+            640,
+            lambda n: n,
+        ),
+        (
+            lambda n: [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]] * (2 * n + 1),
+            160,
+            lambda _: 1,
+        ),
+    ],
+    ids=["diagonal strips", "triangles sharing a vertex", "identical squares"],
+)
+def test_shells_whose_boxes_all_overlap_assemble_in_linear_time(shells, n, parts):
+    """Shells whose boxes all overlap, though they meet at most at shared vertices."""
+
+    def run(m: int) -> float:
+        polygons, elapsed = _timed([[*r, r[0]] for r in shells(m)], [])
+        assert len(polygons) == parts(m)
+        return elapsed
+
+    _grows_linearly(run, n)
+
+
 def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
     """8,000 shells in a strip, each sharing an edge with the next, pass the fill constant state."""
     from tiny_osm import _geojson
