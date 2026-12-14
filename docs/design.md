@@ -93,15 +93,19 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 - **Why:** Shapely, GEOS, and pandas would undo the small install of D-01, and
     `geopandas.GeoDataFrame.from_features` reads the dict directly. Placing each hole in
     a shell and then cutting, merging, and splitting rings case by case kept emitting
-    invalid polygons or wrong areas on new inputs. The even-odd fill depends only on how
-    many times each edge occurs, so member order and how the ways group into rings do
-    not change it. `tests/test_even_odd.py` checks it against a shapely reference.
+    invalid polygons or wrong areas on new inputs. The parity of the fill depends only
+    on how many times each edge occurs, so member order and how the ways stitch into
+    rings do not change it. Whether an inner ring is held, and which faces lie inside an
+    outer ring, are decided per stitched ring, so where ways can stitch into rings more
+    than one way, member order can change the fill. `tests/test_even_odd.py` checks the
+    fill against a shapely reference.
 - **Rejected:** returning a GeoDataFrame or Shapely geometries. Shapely as a runtime
     dependency for assembly: its 2.2 MB wheel pulls in numpy's 15 MB, against D-01.
-- **Limits:** edges that cross, which only invalid input has, split at a point computed
-    for each pair of edges; no test covers three edges crossing at one point. An inner
-    ring held by an outer ring that it pokes out of keeps only its part inside the outer
-    rings.
+- **Limits:** edges that cross, which only invalid input has, split at the exact
+    crossing of their lines, rounded, so edges along one line put one point on the edge
+    they cross; no test covers three edges on different lines crossing at one point. An
+    inner ring held by an outer ring that it pokes out of keeps only its part inside the
+    outer rings.
 
 ### D-04: Tiles of at most 2,500 km²
 
