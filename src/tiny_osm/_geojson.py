@@ -516,24 +516,39 @@ class _Chains:
     and the step, 1 or -1, to the next one's.  A monotone chain cannot cross itself.
     """
 
-    def _add(self, ring: _Ring, start: int, end: int, *, rising: bool) -> None:
-        if rising:
+    def _add(self, ring: _Ring, start: int, end: int, kind: tuple[bool, bool]) -> None:
+        self.kinds.append(kind)
+        if kind[0]:
             self.chains.append((ring[start : end + 1], start, 1))
         else:
             self.chains.append((ring[start : end + 1][::-1], end, -1))
 
     def __init__(self, ring: _Ring) -> None:
         self.chains: list[tuple[_Ring, int, int]] = []
+        # Whether x and y rise along each chain in ring order.
+        self.kinds: list[tuple[bool, bool]] = []
         (x0, y0), (x1, y1) = ring[0], ring[1]
         kind, start = (x1 > x0, y1 > y0), 0
         for k in range(1, len(ring) - 1):
             (x0, y0), (x1, y1) = ring[k], ring[k + 1]
             if (x1 > x0, y1 > y0) != kind:
-                self._add(ring, start, k, rising=kind[0])
+                self._add(ring, start, k, kind)
                 kind, start = (x1 > x0, y1 > y0), k
-        self._add(ring, start, len(ring) - 1, rising=kind[0])
+        self._add(ring, start, len(ring) - 1, kind)
         self.spans: _Spans | None = None
         self.scans = 0
+
+    def apart(self, c: int, d: int) -> bool:
+        """Whether chains *c* and *d* follow one another and meet only where they join.
+
+        Along two chains in which x rises, the one before the joint lies left of it and the
+        one after it right of it; likewise for y.
+        """
+        n = len(self.kinds)
+        if n < 3 or ((c - d) % n not in (1, n - 1)):
+            return False
+        (cx, cy), (dx, dy) = self.kinds[c], self.kinds[d]
+        return (cx and dx) or (cy and dy)
 
     def contains(self, point: _Point, scale: int = 1) -> bool:
         """Ray-casting test for the point *point* / *scale*, off the ring."""
@@ -749,7 +764,10 @@ class _Contacts:
                 owners.append((r, c))
         pairs = _touching_boxes(boxes, bounded=bounded) if len(boxes) > 1 else []
         for u, v in pairs or []:
-            self._walk(owners[u], owners[v], chains)
+            (a, c), (b, d) = owners[u], owners[v]
+            # Snapping can bend a chain through a pixel by the joint, so the pair still meets.
+            if a != b or self.snap or not chains[a].apart(c, d):
+                self._walk(owners[u], owners[v], chains)
         return pairs is not None
 
     def _touch(self, edge: _Edge, point: _Point, rings: list[int]) -> None:
