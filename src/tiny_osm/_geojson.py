@@ -29,12 +29,9 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict, deque
-from itertools import pairwise, takewhile
-from math import atan2, floor, isqrt
-from typing import TYPE_CHECKING, Any, TypeGuard
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+from itertools import pairwise
+from math import atan2, floor
+from typing import Any, TypeGuard
 
 from tiny_osm._logging import logger
 
@@ -325,150 +322,26 @@ class _OpenWays:
         return None
 
 
-_Edge = tuple[float, float, float, float, int]
+def _loops(chain: _Ring) -> list[_Ring]:
+    """Split closed *chain* at repeated vertices."""
+    return [ring for ring in _split_at_repeats(chain) if _is_closed(ring)]
 
 
-class _Spans:
-    """A centered interval tree over edges' x extents, for the edges that span an x."""
-
-    def __init__(self, edges: list[_Edge]) -> None:
-        ends = sorted(x for e in edges for x in (e[0], e[2]))
-        self.center = ends[len(ends) // 2]
-        mid = [e for e in edges if min(e[0], e[2]) <= self.center <= max(e[0], e[2])]
-        self.by_left = sorted(mid, key=lambda e: min(e[0], e[2]))
-        self.by_right = sorted(mid, key=lambda e: max(e[0], e[2]), reverse=True)
-        left = [e for e in edges if max(e[0], e[2]) < self.center]
-        right = [e for e in edges if min(e[0], e[2]) > self.center]
-        self.left = _Spans(left) if left else None
-        self.right = _Spans(right) if right else None
-
-    def spanning(self, x: float) -> Iterator[_Edge]:
-        node: _Spans | None = self
-        while node is not None:
-            if x < node.center:
-                yield from takewhile(lambda e: min(e[0], e[2]) <= x, node.by_left)
-                node = node.left
-            elif x > node.center:
-                yield from takewhile(lambda e: max(e[0], e[2]) >= x, node.by_right)
-                node = node.right
-            else:
-                yield from node.by_left
-                node = None
-
-
-class _Edges:
-    """A ring's edges bucketed into horizontal bands, so a point test reads one band.
-
-    The point tests use the same arithmetic as a scan over every edge, so a point on an
-    edge, or a hair off one, gets the same answer.
-    """
-
-    def _band(self, y: float) -> int:
-        return min(self.n - 1, max(0, int((y - self.ymin) / self.height)))
-
-    def __init__(self, ring: _Ring) -> None:
-        xs = [p[0] for p in ring]
-        ys = [p[1] for p in ring]
-        self.xmin, self.xmax, self.ymin, self.ymax = min(xs), max(xs), min(ys), max(ys)
-        self.n = max(1, isqrt(len(ring)))
-        self.height = (self.ymax - self.ymin) / self.n or 1.0
-        self.bands: list[list[_Edge]] = [[] for _ in range(self.n)]
-        for k, ((x0, y0), (x1, y1)) in enumerate(pairwise(ring)):
-            for band in range(self._band(min(y0, y1)), self._band(max(y0, y1)) + 1):
-                self.bands[band].append((x0, y0, x1, y1, k))
-        # Horizontal edges never cross a ray, and many can share one band, so the point-on-edge
-        # test finds a band's edges by x extent, through a tree built on first use.
-        self.sloped = [[e for e in band if e[1] != e[3]] for band in self.bands]
-        self.spans: dict[int, _Spans] = {}
-
-    def edges_through(self, point: list[float]) -> list[int]:
-        """Indexes of the edges that *point* lies on, the first edge being 0."""
-        x, y = point
-        if not (self.xmin <= x <= self.xmax and self.ymin <= y <= self.ymax):
-            return []  # exact: a point on an edge lies between its endpoints
-        band = self._band(y)
-        if not self.bands[band]:
-            return []
-        if band not in self.spans:
-            self.spans[band] = _Spans(self.bands[band])
-        # A point computed on a sloping edge rounds to within a few ulps of it.
-        return [
-            k
-            for x0, y0, x1, y1, k in self.spans[band].spanning(x)
-            if min(y0, y1) <= y <= max(y0, y1)
-            and abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
-            <= (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50
-        ]
-
-    def touches(self, point: list[float]) -> bool:
-        """Return ``True`` if *point* lies on an edge."""
-        return bool(self.edges_through(point))
-
-    def contains(self, point: list[float]) -> bool:
-        """Ray-casting point-in-ring test."""
-        x, y = point
-        inside = False
-        if not self.ymin <= y <= self.ymax:
-            return False
-        for x0, y0, x1, y1, _ in self.sloped[self._band(y)]:
-            if ((y1 > y) != (y0 > y)) and (x < (x0 - x1) * (y - y1) / (y0 - y1) + x1):
-                inside = not inside
-        return inside
-
-
-def _ring_holds(
-    outer: _Ring | _Edges,
-    inner: _Ring,
-    touching: list[list[float]] | None = None,
-) -> bool:
-    """Return ``True`` if *inner* lies inside *outer*.
-
-    Vertices on *outer*'s edge prove nothing either way, so at least one vertex must
-    lie strictly inside and none strictly outside.  *touching* lists *inner*'s vertices
-    on *outer*'s edges when the caller has them.
-    """
-    edges = outer if isinstance(outer, _Edges) else _Edges(outer)
-    if touching is None:
-        touching = [p for p in inner[:-1] if edges.touches(p)]
-    on_edge = {_endpoint(p) for p in touching}
-    off_edge = [p for p in inner[:-1] if _endpoint(p) not in on_edge]
-    if not off_edge and _signed_area(inner):  # every vertex on outer's edge after a cut
-        midpoints = ([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] for a, b in pairwise(inner))
-        off_edge = [m for m in midpoints if not edges.touches(m)]
-    return bool(off_edge) and all(edges.contains(p) for p in off_edge)
-
-
-def _add_loops(chain: _Ring, rings: list[_Ring], nested: list[tuple[_Ring, _Ring]]) -> None:
-    """Split closed *chain* at repeated vertices.
-
-    A loop inside a sibling loop goes to *nested* as ``(loop, sibling)``.
-    """
-    loops = [ring for ring in _split_at_repeats(chain) if _is_closed(ring)]
-    for ring in loops:
-        sibling = next((o for o in loops if o is not ring and _ring_holds(o, ring)), None)
-        if sibling is None:
-            rings.append(ring)
-        else:
-            nested.append((ring, sibling))
-
-
-def _assemble_rings(ways: list[_Ring]) -> tuple[list[_Ring], list[tuple[_Ring, _Ring]]]:
+def _assemble_rings(ways: list[_Ring]) -> list[_Ring]:
     """Stitch a list of way coordinate sequences into closed rings.
 
     Open ways are joined by shared endpoints, preferring a way that closes the chain,
     then one at its tail, so rings that touch at a vertex stay apart.  A closed way or
-    chain that passes through a vertex twice is split there, and a loop that lies inside
-    another loop of the same chain comes back in the second list with that loop.
-    Fragments that cannot be closed are logged and dropped.
+    chain that passes through a vertex twice is split there.  Fragments that cannot be
+    closed are logged and dropped.
     """
     closed: list[_Ring] = []
-    nested: list[tuple[_Ring, _Ring]] = []
     remaining: list[list[list[float]]] = []
     for way in ways:
         if len(way) < 2:
             continue
         if _is_closed(way):
-            _add_loops(way, closed, nested)
+            closed += _loops(way)
         else:
             remaining.append(way)
 
@@ -486,10 +359,10 @@ def _assemble_rings(ways: list[_Ring]) -> tuple[list[_Ring], list[tuple[_Ring, _
             else:
                 chain.extendleft(way[1:])
         if chain[0] == chain[-1]:
-            _add_loops(list(chain), closed, nested)
+            closed += _loops(list(chain))
         else:
             logger.debug(f"multipolygon fragment with {len(chain)} points could not close")
-    return closed, nested
+    return closed
 
 
 def _ring_area(ring: list[list[float]]) -> float:
@@ -936,10 +809,8 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    outer_rings, outer_nested = _assemble_rings(ways["outer"])
-    inner_rings, inner_nested = _assemble_rings(ways["inner"])
-    outer_rings += [loop for loop, _ in outer_nested]
-    inner_rings += [loop for loop, _ in inner_nested]
+    outer_rings = _assemble_rings(ways["outer"])
+    inner_rings = _assemble_rings(ways["inner"])
     if not outer_rings:
         return None
     polygons = _EvenOdd(outer_rings, inner_rings, relation["id"]).polygons()
