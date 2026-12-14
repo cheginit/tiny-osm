@@ -38,6 +38,10 @@ def test_non_string_server_is_rejected(servers):
         resolve_servers(servers)
 
 
+def test_servers_may_be_an_iterator():
+    assert resolve_servers(iter([_MIRROR])) == [_MIRROR]
+
+
 def test_empty_path_is_the_root_path():
     assert resolve_servers(["https://osm.example", "https://osm.example/"]) == [
         "https://osm.example/"
