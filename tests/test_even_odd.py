@@ -436,3 +436,28 @@ def test_nearly_parallel_edges_that_never_cross_stay_whole(ring):
     got = shape(feature["geometry"])
     assert got.is_valid, shapely.is_valid_reason(got)
     assert got.area == pytest.approx(Polygon(ring).area, rel=1e-6)
+
+
+_LOBES = [(0, 0), (10, 1), (10, 4), (3, 0.3), (0, -3), (0, 0)]
+
+
+@pytest.mark.parametrize("flip", [(False, False), (False, True), (True, False), (True, True)])
+def test_shell_that_touches_itself_once_noded_keeps_both_lobes(flip):
+    """A second shell puts the first one's vertex (3, 0.3) on its first edge, within ulps."""
+    other = _close([(3, 0.3), (0, 2), (0, 1)])
+    rings = [r[::-1] if f else r for r, f in zip((_LOBES, other), flip, strict=True)]
+    relation = _relation([("outer", r) for r in rings])
+    _check(relation, _reference(relation))
+    assert _reference(relation).area == pytest.approx(16.5)
+
+
+def test_thin_triangle_touching_a_shell_keeps_its_area():
+    """The triangle's signed area rounds to zero from its first vertex."""
+    triangle = _close([(0, 0), (-15, -14.9999999), (-15.0000001, -15)])
+    relation = _relation([("outer", triangle), ("outer", _square(0, 1))])
+    feature = _relation_to_feature(relation)
+    assert feature is not None
+    got = shape(feature["geometry"])
+    assert got.is_valid, shapely.is_valid_reason(got)
+    assert got.geom_type == "MultiPolygon"
+    assert sorted(p.area for p in got.geoms) == pytest.approx([Polygon(triangle).area, 1])

@@ -614,18 +614,14 @@ class _Contacts:
             self._walk(owners[u], owners[v], chains)
 
 
-# A face's state: the parity of the rings around it, how many simple outer rings it lies
-# inside, and one bit per outer ring that touches itself, set inside it.
-_State = tuple[int, int, int]
+# A face's state: 0 when an odd number of rings surround it, and r + 1 for each outer ring
+# r that does.  A set stays as small as the nesting, however many outer rings there are.
+_State = frozenset[int]
 
 
 def _filled(state: _State) -> bool:
     """A face is filled inside an odd number of rings, one of them an outer ring."""
-    return state[0] == 1 and (state[1] > 0 or state[2] != 0)
-
-
-def _cross(state: _State, change: _State) -> _State:
-    return state[0] ^ change[0], state[1] + change[1], state[2] ^ change[2]
+    return 0 in state and len(state) > 1
 
 
 class _Graph:
@@ -680,18 +676,15 @@ class _Graph:
 def _faces(paths: list[tuple[list[_Point], _State]], outside: _State) -> list[_Ring]:
     """Rings around the filled faces of closed, noded *paths*, the filled side on the left.
 
-    Crossing a path from its left to its right changes a face's state by the path's change,
-    and *outside* is the state of the face left of the lowest vertex.  Rings that meet at a
-    vertex come back apart.
+    Crossing a path flips a face's state by the path's set, and *outside* is the state of
+    the face left of the lowest vertex.  Rings that meet at a vertex come back apart.
     """
-    # Keyed by the edge from its lower end, the change crossing it from left to right.
-    flips: dict[tuple[_Point, _Point], _State] = defaultdict(lambda: (0, 0, 0))
-    for pts, (parity, count, bits) in paths:
+    flips: dict[tuple[_Point, _Point], _State] = defaultdict(frozenset)
+    for pts, change in paths:
         for p, q in pairwise(pts):
-            if p < q:
-                flips[p, q] = _cross(flips[p, q], (parity, count, bits))
-            elif q < p:
-                flips[q, p] = _cross(flips[q, p], (parity, -count, bits))
+            if p != q:
+                edge = (p, q) if p < q else (q, p)
+                flips[edge] = flips[edge] ^ change
     graph = _Graph(list(flips))
     # Every neighbor of the lowest vertex lies right of it, so the last turns furthest left.
     low = min(graph.around)
@@ -700,8 +693,7 @@ def _faces(paths: list[tuple[list[_Point], _State]], outside: _State) -> list[_R
     for c in queue:
         for p, q in graph.cycles[c]:
             if (other := graph.face[q, p]) not in state:
-                parity, count, bits = flips[(p, q) if p < q else (q, p)]
-                state[other] = _cross(state[c], (parity, count if p < q else -count, bits))
+                state[other] = state[c] ^ flips[(p, q) if p < q else (q, p)]
                 queue.append(other)
     face = graph.face
     return graph.rings(
@@ -786,30 +778,19 @@ class _EvenOdd:
             self.partners[i].append(j)
             self.partners[j].append(i)
         self.kept = [i < len(outers) or self._held(i) for i in range(len(rings))]
-        # The change in state on entering each ring.
-        links = self.contacts.links
-        bit = {r: 1 << k for k, r in enumerate(r for r in range(self.outers) if (r, r) in links)}
-        self.enter: list[_State] = [
-            (1, int(r < self.outers and r not in bit), bit.get(r, 0)) for r in range(len(rings))
-        ]
+        # The flip in state on crossing each ring.
+        inner = frozenset({0})
+        self.flip = [frozenset({0, r + 1}) if r < self.outers else inner for r in range(len(rings))]
 
     def _outside(self, point: list[float], members: set[int]) -> _State:
         """The state at *point*, off every ring in *members*, from the other kept rings."""
-        state = (0, 0, 0)
+        state: _State = frozenset()
         for b in {b for a in members for b in self.partners[a]} - members:
             x0, x1, y0, y1 = self.boxes[b]
             inside = x0 <= point[0] <= x1 and y0 <= point[1] <= y1
             if self.kept[b] and inside and self.chains[b].contains(point):
-                state = _cross(state, self.enter[b])
+                state ^= self.flip[b]
         return state
-
-    def _change(self, r: int) -> _State:
-        """The change in state crossing ring *r* from the left of its edges to their right."""
-        parity, count, bits = self.enter[r]
-        # A simple ring's inside lies left of its edges when it runs counterclockwise.
-        if count and _signed_area(self.rings[r]) > 0:
-            count = -count
-        return parity, count, bits
 
     def _groups(self) -> tuple[list[list[int]], set[int]]:
         """Kept rings grouped by the links between them, and the rings with any link."""
@@ -841,7 +822,7 @@ class _EvenOdd:
                 # A ring that meets no other is a shell or a hole whole, or bounds nothing.
                 (r,) = members
                 ring, state = self.rings[r], self._outside(self.rings[r][0], {r})
-                if _filled(state) != _filled(inside := _cross(state, self.enter[r])):
+                if _filled(state) != _filled(inside := state ^ self.flip[r]):
                     ccw = _signed_area(ring) > 0
                     if _filled(inside):
                         shells.append((ring if ccw else ring[::-1], self.chains[r]))
@@ -849,8 +830,7 @@ class _EvenOdd:
                         holes.append(ring[::-1] if ccw else ring)
                 continue
             paths = [
-                (_noded(self.rings[r], r, self.contacts, self.kept), self._change(r))
-                for r in members
+                (_noded(self.rings[r], r, self.contacts, self.kept), self.flip[r]) for r in members
             ]
             low = min(p for pts, _ in paths for p in pts)
             for loop in _faces(paths, self._outside([low[0], low[1]], set(members))):
