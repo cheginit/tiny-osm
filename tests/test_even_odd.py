@@ -451,10 +451,13 @@ def test_shell_that_touches_itself_once_noded_keeps_both_lobes(flip):
     assert _reference(relation).area == pytest.approx(16.5)
 
 
-def test_thin_triangle_touching_a_shell_keeps_its_area():
-    """The triangle's signed area rounds to zero from its first vertex."""
+@pytest.mark.parametrize("reverse", [False, True])
+def test_thin_triangle_touching_a_shell_keeps_its_area(reverse):
+    """The triangle's edges at (0, 0) share a float angle; its signed area rounds to zero."""
     triangle = _close([(0, 0), (-15, -14.9999999), (-15.0000001, -15)])
-    relation = _relation([("outer", triangle), ("outer", _square(0, 1))])
+    relation = _relation(
+        [("outer", triangle[::-1] if reverse else triangle), ("outer", _square(0, 1))]
+    )
     feature = _relation_to_feature(relation)
     assert feature is not None
     got = shape(feature["geometry"])

@@ -30,6 +30,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import defaultdict, deque
 from fractions import Fraction
+from functools import cmp_to_key
 from itertools import pairwise, takewhile
 from math import atan2, floor
 from typing import TYPE_CHECKING, Any, TypeGuard
@@ -624,6 +625,23 @@ def _filled(state: _State) -> bool:
     return 0 in state and len(state) > 1
 
 
+def _by_angle(p: _Point, ends: list[_Point]) -> None:
+    """Sort *ends* by their angle around *p*, from -pi; at one float angle, by exact turn."""
+    angle = {q: atan2(q[1] - p[1], q[0] - p[0]) for q in ends}
+    ends.sort(key=angle.__getitem__)
+    if len(set(angle.values())) == len(ends):
+        return
+
+    def turn(a: _Point, b: _Point) -> int:
+        if angle[a] != angle[b]:
+            return -1 if angle[a] < angle[b] else 1
+        (px, py), (ax, ay), (bx, by) = (map(Fraction, v) for v in (p, a, b))
+        cross = (ax - px) * (by - py) - (ay - py) * (bx - px)
+        return (cross < 0) - (cross > 0)
+
+    ends.sort(key=cmp_to_key(turn))
+
+
 class _Graph:
     """Edges with each vertex's neighbors in angle order, and the cycles around faces.
 
@@ -637,10 +655,10 @@ class _Graph:
             self.around[p].append(q)
             self.around[q].append(p)
         self.slot: dict[tuple[_Point, _Point], int] = {}
-        for (px, py), ends in self.around.items():
-            ends.sort(key=lambda q: atan2(q[1] - py, q[0] - px))
+        for p, ends in self.around.items():
+            _by_angle(p, ends)
             for i, q in enumerate(ends):
-                self.slot[(px, py), q] = i
+                self.slot[p, q] = i
         self.face: dict[tuple[_Point, _Point], int] = {}
         self.cycles: list[list[tuple[_Point, _Point]]] = []
         for first in self.slot:
