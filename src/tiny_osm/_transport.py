@@ -185,9 +185,23 @@ def _send(mirror: str, method: str, url: str | httpx2.URL, **kwargs: Any) -> htt
     The status is checked before the body is decoded, so a 429 whose body cannot be
     decoded still counts as a 429.
     """
-    with _client(mirror).stream(method, url, **kwargs) as resp:
-        resp.raise_for_status()
-        resp.read()
+    try:
+        with _client(mirror).stream(method, url, **kwargs) as resp:
+            if not resp.is_success:
+                # Read the body so the connection can serve the next query; a body that
+                # cannot be decoded leaves the status as it is.
+                with contextlib.suppress(httpx2.HTTPError, OSError):
+                    resp.read()
+                resp.raise_for_status()
+            resp.read()
+    except Exception as exc:
+        # An error closing the stream must not hide the status that came before it.
+        status = exc.__context__
+        if isinstance(status, httpx2.HTTPStatusError) and not isinstance(
+            exc, httpx2.HTTPStatusError
+        ):
+            raise status from None
+        raise
     return resp
 
 
