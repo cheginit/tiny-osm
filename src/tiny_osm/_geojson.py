@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from itertools import pairwise, takewhile
-from math import floor, isqrt
+from math import atan2, floor, isqrt
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -414,11 +414,16 @@ def _ring_holds(
     return bool(off_edge) and all(edges.contains(p) for p in off_edge)
 
 
-def _holder(edges: list[_Edges], inner: _Ring) -> tuple[int, list[list[float]]] | None:
-    """First ring in *edges* that holds *inner*, as its index and *inner*'s vertices on its edges."""
+def _holder(
+    edges: list[_Edges], inner: _Ring, *, on_edge: bool = True
+) -> tuple[int, list[list[float]]] | None:
+    """First ring in *edges* that holds *inner*, as its index and *inner*'s vertices on its edges.
+
+    Without *on_edge*, a ring with every vertex of *inner* on its edges does not hold it.
+    """
     for i, outer in enumerate(edges):
         touching = [p for p in inner[:-1] if outer.touches(p)]
-        if _ring_holds(outer, inner, touching):
+        if (on_edge or len(touching) < len(inner) - 1) and _ring_holds(outer, inner, touching):
             return i, touching
     return None
 
@@ -517,10 +522,47 @@ def _with_vertices(ring: list[list[float]], points: list[list[float]]) -> list[l
     return refined
 
 
+def _split_at_contacts(outer: _Ring, inner: _Ring) -> list[_Ring] | None:
+    """Pieces of *outer* minus *inner* when the two rings meet only at vertices.
+
+    The pieces are the cycles of *outer* run counterclockwise and *inner* clockwise,
+    taking the outgoing edge that turns furthest left where the rings meet.
+    """
+    edges = [
+        (a, b)
+        for ring, ccw in ((outer, True), (inner, False))
+        for a, b in pairwise(ring if (_signed_area(ring) > 0) == ccw else ring[::-1])
+    ]
+    starts: dict[tuple[float, float], list[int]] = defaultdict(list)
+    for k, (a, _) in enumerate(edges):
+        starts[_endpoint(a)].append(k)
+
+    def turn(k: int, m: int) -> float:
+        (a, b), c = edges[k], edges[m][1]
+        ux, uy, vx, vy = b[0] - a[0], b[1] - a[1], c[0] - b[0], c[1] - b[1]
+        return atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+
+    after = [max(starts[_endpoint(b)], key=lambda m: turn(k, m)) for k, (_, b) in enumerate(edges)]
+    if len(set(after)) < len(edges):
+        return None
+    pieces: list[_Ring] = []
+    seen = [False] * len(edges)
+    for first in range(len(edges)):
+        ring: _Ring = []
+        k = first
+        while not seen[k]:
+            seen[k] = True
+            ring.append(edges[k][0])
+            k = after[k]
+        if ring:
+            pieces.append([*ring, ring[0]])
+    return pieces if all(_signed_area(p) > 0 for p in pieces) else None
+
+
 def _cut_shared_edges(
     outer: list[list[float]], inner: list[list[float]], touching: list[list[float]]
 ) -> list[list[list[float]]] | None:
-    """Rings of *outer* minus *inner* when they share an edge, else ``None``.
+    """Rings of *outer* minus *inner* when they share an edge or split it, else ``None``.
 
     A hole on its shell's boundary is an invalid polygon, so the shared edges cancel
     and the remaining edges of both rings re-stitch into the shell's new boundary.
@@ -529,11 +571,13 @@ def _cut_shared_edges(
     """
     if len(touching) < 2:
         return None  # an edge on the shell needs two hole vertices on it
+    shell, on_shell = outer, len(touching) == len(inner) - 1
     outer = _with_vertices(outer, touching)
     inner = _with_vertices(inner, outer[:-1])
     shared = {_edge(a, b) for a, b in pairwise(outer)} & {_edge(a, b) for a, b in pairwise(inner)}
     if not shared:
-        return None
+        # Every vertex on the shell and no edge: the hole meets it at points that split it.
+        return (_split_at_contacts(outer, inner) or [shell]) if on_shell else None
     segments = [
         [a, b] for ring in (outer, inner) for a, b in pairwise(ring) if _edge(a, b) not in shared
     ]
@@ -685,8 +729,10 @@ def _build_polygons(
     if cut:  # the shells changed, so place the remaining holes again
         order = sorted(range(len(outers)), key=lambda i: _ring_area(outers[i]))
         outers, edges = [outers[i] for i in order], [edges[i] for i in order]
+        # No cut follows, and a hole with every vertex on its shell is valid only once cut.
         placed = [
-            (inner, None if (f := _holder(edges, inner)) is None else f[0]) for inner, _ in placed
+            (inner, None if (f := _holder(edges, inner, on_edge=False)) is None else f[0])
+            for inner, _ in placed
         ]
 
     polygons = [[ring] for ring in outers]
