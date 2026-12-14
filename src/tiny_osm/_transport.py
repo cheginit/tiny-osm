@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import ipaddress
 import os
 import re
 import time
@@ -62,7 +63,10 @@ def _client(mirror: str) -> httpx2.Client:
 def _server(mirror: str) -> str:
     """The server *mirror* runs on, which a 429 is about: its scheme, host, and port."""
     url = httpx2.URL(mirror)
-    return f"{url.scheme}://{url.raw_host.decode('ascii')}:{url.port or ''}"
+    host = url.raw_host.decode("ascii")
+    with contextlib.suppress(ValueError):  # one key for every spelling of an IP address
+        host = ipaddress.ip_address(host).compressed
+    return f"{url.scheme}://{host}:{url.port or ''}"
 
 
 def _normalize_server(server: str) -> str:

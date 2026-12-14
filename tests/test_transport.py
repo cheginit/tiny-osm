@@ -94,6 +94,15 @@ def test_server_without_a_usable_key_is_rejected(server):
         resolve_servers([_MIRROR, server])
 
 
+def test_ip_address_spellings_share_one_cooldown():
+    spellings = [
+        "https://[2001:db8::1]/api/interpreter",
+        "https://[2001:DB8::1]/api/interpreter",
+        "https://[2001:db8:0:0:0:0:0:1]/api/interpreter",
+    ]
+    assert len({_transport._server(s) for s in resolve_servers(spellings)}) == 1
+
+
 class _FailingClose(httpx2.SyncByteStream):
     def close(self) -> None:
         raise OSError("connection reset while closing")
