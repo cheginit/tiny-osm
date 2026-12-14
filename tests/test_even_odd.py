@@ -137,7 +137,9 @@ def _snap_slack(relation: dict[str, Any]) -> float:
     """
     ways: dict[str, list[list[tuple[int, int]]]] = {"outer": [], "inner": []}
     for member in relation["members"]:
-        ways[member["role"]].append(_grid_way(_coords_from_geometry(member["geometry"])))
+        role = member.get("role") or "outer"
+        if role in ways:
+            ways[role].append(_grid_way(_coords_from_geometry(member["geometry"])))
     rings = [ring for role_ways in ways.values() for ring in _assemble_rings(role_ways)]
     vertices = {p for ring in rings for p in ring}
     lines = [LineString(ring) for ring in rings]
@@ -612,6 +614,26 @@ def test_crossing_rounded_onto_the_grid_moves_the_edges_near_it(ring):
     for variant in _variants([("outer", grid)]):
         relation = _relation(variant)
         _check(relation, _reference(relation))
+
+
+@pytest.mark.parametrize(
+    "outers",
+    [
+        # Two squares overlapping at an off-grid crossing, and a bow-tie, far larger than the
+        # snapping slack, so a lost or wrong fill cannot pass.
+        [[(0, 0), (6, 0), (6, 6), (0, 6)], [(3, 3.0000000333), (9, 3), (9, 9), (3, 9)]],
+        [[(0, 0), (8, 8.0000000333), (8, 0), (0, 8)]],
+    ],
+)
+def test_crossing_fill_far_above_the_slack_matches_the_reference(outers):
+    relation = _relation([("outer", _close(r)) for r in outers])
+    got = _check(relation, _reference(relation))
+    assert got.area > 100 * _snap_slack(relation)
+
+
+def test_empty_role_is_an_outer_in_the_oracle():
+    relation = _relation([("", _close([(0, 0), (1, 0), (1, 1), (0, 1)]))])
+    _check(relation, _reference(relation))
 
 
 @pytest.mark.parametrize("seed", range(3))
