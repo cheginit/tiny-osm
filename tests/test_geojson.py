@@ -948,3 +948,15 @@ def test_holes_around_gaps_stay_apart_in_linear_time():
     polygons = _build_polygons([shell], holes, 1)
     assert time.perf_counter() - start < 1.0
     assert len(polygons[0]) == len(holes) + 1
+
+
+def test_flat_hole_on_a_cut_shell_edge_keeps_the_shell():
+    # The flat inner ring runs along x = 1, which the notch puts on the shell's edge.
+    outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
+    notch = _member("inner", [(1, 0), (3, 0), (3, 2), (1, 2), (1, 0)], ref=1)
+    flat = _member("inner", [(1, 0), (1, 4), (1, 2), (1, 0)], ref=2)
+    rel = {"type": "relation", "id": 19, "tags": {"type": "multipolygon"}}
+    feat = _relation_to_feature({**rel, "members": [outer, notch, flat]})
+    assert feat is not None
+    (ring,) = feat["geometry"]["coordinates"]
+    assert _signed_area(ring) == 12
