@@ -30,6 +30,12 @@ def test_fragment_is_dropped_and_query_kept():
     assert resolve_servers(servers) == [_MIRROR, f"{_MIRROR}?x=1"]
 
 
+def test_empty_path_is_the_root_path():
+    assert resolve_servers(["https://osm.example", "https://osm.example/"]) == [
+        "https://osm.example/"
+    ]
+
+
 @pytest.mark.parametrize("port", [0, 65536])
 def test_out_of_range_port_raises(port):
     with pytest.raises(ValidationError, match="http or https"):
