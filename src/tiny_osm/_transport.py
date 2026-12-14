@@ -73,7 +73,8 @@ def _normalize_server(server: str) -> str:
     ):
         msg = f"server {server!r} is not an http or https URL"
         raise ValidationError(msg)
-    return str(url.copy_with(fragment=None))  # a fragment never reaches the server
+    # A fragment never reaches the server, and an empty path is sent as "/".
+    return str(url.copy_with(fragment=None, path=url.path))
 
 
 def resolve_servers(servers: Sequence[str] | None) -> list[str]:
