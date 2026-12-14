@@ -476,3 +476,10 @@ def test_inner_vertex_on_the_outer_at_the_origin_is_held(reverse):
     inner = _close([(0, 0), (0.08, -0.2), (0.04, -0.4)])
     relation = _relation([("outer", outer[::-1] if reverse else outer), ("inner", inner)])
     _check(relation, _reference(relation))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_vertex_within_ulps_of_its_own_ring_splits_it(reverse):
+    """(3, 0.3) lies just off the first edge, which the edge into it crosses within ulps."""
+    relation = _relation([("outer", _LOBES[::-1] if reverse else _LOBES)])
+    _check(relation, _reference(relation))
