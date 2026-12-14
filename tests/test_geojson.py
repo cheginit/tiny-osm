@@ -890,3 +890,17 @@ def test_cut_rebuilds_no_index_of_an_untouched_shell(monkeypatch):
     polygons = _geojson._build_polygons([cut, untouched], [notch], 1)
     assert len(polygons) == 2
     assert sum(ring is untouched for ring in built) == 1
+
+
+def test_column_of_holes_places_in_linear_time():
+    """16,000 holes stacked in one column stay fast."""
+    import time
+
+    from tiny_osm._geojson import _build_polygons
+
+    shell = [[0.0, 0.0], [2.0, 0.0], [2.0, 32001.0], [0.0, 32001.0], [0.0, 0.0]]
+    holes = [[[0.5, y], [1.5, y], [1.5, y + 1], [0.5, y + 1], [0.5, y]] for y in range(1, 32000, 2)]
+    start = time.perf_counter()
+    polygons = _build_polygons([shell], holes, 1)
+    assert time.perf_counter() - start < 1.0
+    assert len(polygons[0]) == 16001

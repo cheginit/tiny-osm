@@ -30,7 +30,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import defaultdict, deque
 from itertools import accumulate, pairwise
-from math import isqrt
+from math import floor, isqrt
 from typing import Any
 
 from tiny_osm._logging import logger
@@ -518,6 +518,33 @@ def _merge_group(group: list[_Ring]) -> list[_Ring] | None:
     return rings
 
 
+def _touching_boxes(boxes: list[tuple[float, float, float, float]]) -> list[tuple[int, int]]:
+    """Pairs of boxes ``(xmin, xmax, ymin, ymax)`` that overlap or touch.
+
+    A sweep in x keeps the open boxes in rows about one box tall, so a box meets only the
+    open boxes in its own rows.
+    """
+    heights = sorted(b[3] - b[2] for b in boxes)
+    span = max(b[3] for b in boxes) - min(b[2] for b in boxes)
+    height = max(heights[len(heights) // 2], span / len(boxes)) or 1.0
+    rows: dict[int, list[int]] = defaultdict(list)
+    pairs: list[tuple[int, int]] = []
+    for i in sorted(range(len(boxes)), key=lambda i: boxes[i][0]):
+        x0, _, y0, y1 = boxes[i]
+        first = floor(y0 / height)
+        for row in range(first, floor(y1 / height) + 1):
+            open_boxes = rows[row] = [j for j in rows[row] if boxes[j][1] >= x0]
+            pairs += [
+                (i, j)
+                for j in open_boxes
+                if boxes[j][2] <= y1
+                and y0 <= boxes[j][3]
+                and max(first, floor(boxes[j][2] / height)) == row  # the pair's first shared row
+            ]
+            open_boxes.append(i)
+    return pairs
+
+
 def _vertices_on_others(rings: list[_Ring]) -> dict[int, list[list[float]]]:
     """For each ring that touches another, the other rings' vertices on its edges."""
     boxes = [
@@ -526,20 +553,15 @@ def _vertices_on_others(rings: list[_Ring]) -> dict[int, list[list[float]]]:
     ]
     edges: dict[int, _Edges] = {}
     on: dict[int, dict[tuple[float, float], list[float]]] = {}
-    active: list[int] = []
-    for i in sorted(range(len(rings)), key=lambda i: boxes[i][0]):
-        x0, _, y0, y1 = boxes[i]
-        active = [j for j in active if boxes[j][1] >= x0]
-        for j in (j for j in active if boxes[j][2] <= y1 and y0 <= boxes[j][3]):
-            for a, b in ((i, j), (j, i)):
-                bx0, bx1, by0, by1 = boxes[a]
-                near = [p for p in rings[b][:-1] if bx0 <= p[0] <= bx1 and by0 <= p[1] <= by1]
-                if near and a not in edges:
-                    edges[a] = _Edges(rings[a])
-                if touching := {_endpoint(p): p for p in near if edges[a].touches(p)}:
-                    on.setdefault(a, {}).update(touching)
-                    on.setdefault(b, {})
-        active.append(i)
+    for i, j in _touching_boxes(boxes) if rings else []:
+        for a, b in ((i, j), (j, i)):
+            bx0, bx1, by0, by1 = boxes[a]
+            near = [p for p in rings[b][:-1] if bx0 <= p[0] <= bx1 and by0 <= p[1] <= by1]
+            if near and a not in edges:
+                edges[a] = _Edges(rings[a])
+            if touching := {_endpoint(p): p for p in near if edges[a].touches(p)}:
+                on.setdefault(a, {}).update(touching)
+                on.setdefault(b, {})
     return {i: list(points.values()) for i, points in on.items()}
 
 
