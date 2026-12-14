@@ -86,6 +86,14 @@ def _undecodable_429(_req: httpx2.Request) -> httpx2.Response:
     )
 
 
+@pytest.mark.parametrize(
+    "server", ["http://[fe80::1%25\u00e9]/api/interpreter", "https://h/" + "\u00e9" * 10922]
+)
+def test_server_without_a_usable_key_is_rejected(server):
+    with pytest.raises(ValidationError):
+        resolve_servers([_MIRROR, server])
+
+
 class _FailingClose(httpx2.SyncByteStream):
     def close(self) -> None:
         raise OSError("connection reset while closing")

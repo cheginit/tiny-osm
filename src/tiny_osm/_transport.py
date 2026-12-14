@@ -59,6 +59,12 @@ def _client(mirror: str) -> httpx2.Client:
     return _CLIENTS[mirror]
 
 
+def _server(mirror: str) -> str:
+    """The server *mirror* runs on, which a 429 is about: its scheme, host, and port."""
+    url = httpx2.URL(mirror)
+    return f"{url.scheme}://{url.raw_host.decode('ascii')}:{url.port or ''}"
+
+
 def _normalize_server(server: str) -> str:
     """Return *server* as httpx2 normalizes it, or raise ValidationError if it is not a usable URL."""
     try:
@@ -76,6 +82,11 @@ def _normalize_server(server: str) -> str:
     url = url.copy_with(fragment=None)  # a fragment never reaches the server
     if url.raw_path == b"/":  # an empty path is sent as "/"
         url = url.copy_with(path="/")
+    try:
+        _server(str(url))
+    except (httpx2.InvalidURL, UnicodeError) as exc:
+        msg = f"server {server!r} is not a usable URL: {exc}"
+        raise ValidationError(msg) from exc
     return str(url)
 
 
@@ -171,12 +182,6 @@ def _parse_status(text: str) -> tuple[str, float]:
     # Format C: "Currently running queries:", all slots occupied.
     # Anything else is an unrecognized status, proceed with the query.
     return ("poll", 0.0) if first == "Currently" else ("done", 0.0)
-
-
-def _server(mirror: str) -> str:
-    """The server *mirror* runs on, which a 429 is about: its scheme, host, and port."""
-    url = httpx2.URL(mirror)
-    return f"{url.scheme}://{url.raw_host.decode('ascii')}:{url.port or ''}"
 
 
 def _send(mirror: str, method: str, url: str | httpx2.URL, **kwargs: Any) -> httpx2.Response:
