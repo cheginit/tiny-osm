@@ -1596,3 +1596,19 @@ def test_dropped_stitching_material_is_logged_with_its_relation_and_role(caplog,
     messages = [rec.message for rec in caplog.records]
     assert "relation 7: dropped outer paths on no ring: 1" in messages
     assert "relation 7: dropped an open inner path of 4 points" in messages
+
+
+def test_open_walk_logs_only_the_points_it_drops(caplog, monkeypatch):
+    """A walk that passes a triangle on its way keeps the triangle and drops three points."""
+    import logging
+
+    from tiny_osm._logging import logger
+
+    monkeypatch.setattr(logger, "propagate", True)
+    a, b = (0, 0), (4, 0)
+    paths = [[a, (2, -2), b], [a, b], [a, (2, 2), b], [b, (5, 0), (5, 1), b]]
+    with caplog.at_level(logging.DEBUG, logger="tiny_osm"):
+        rings = _assemble_rings(paths, 7)
+    assert [len(r) for r in rings] == [4, 4]
+    messages = [rec.message for rec in caplog.records]
+    assert set(messages) == {"relation 7: dropped an open outer path of 3 points"}

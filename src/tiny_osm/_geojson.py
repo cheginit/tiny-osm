@@ -461,9 +461,10 @@ class _Walks:
     """Paths between junctions, walked into rings where only the geometry picks each turn.
 
     A walk starts at the lowest junction with an unused path, on the first of those
-    counterclockwise from the angle -pi, and at each junction takes the unused path that
-    turns furthest right.  A walk stuck at its tail goes on from its head.  It splits where
-    it passes a vertex twice; an open walk keeps those loops, and the rest is dropped.
+    counterclockwise from the angle -pi, and at each junction takes the unused path nearest
+    clockwise of the one it arrived on: the sharpest left turn from the direction of travel.
+    A walk stuck at its tail goes on from its head.  It splits where it passes a vertex
+    twice; an open walk keeps those loops, and the rest is dropped.
     """
 
     def __init__(self, paths: list[_Ring]) -> None:
@@ -521,10 +522,13 @@ class _Walks:
                 chain = self.walk(self.slots[i], start)
                 if chain[-1] != start and self.free[start]:
                     chain = [*self.walk(self.right_of(self.slots[i]), None)[:0:-1], *chain]
-                rings += _loops(chain)
+                loops = _loops(chain)
+                rings += loops
                 if log and chain[0] != chain[-1]:
+                    # Each kept loop takes its points but the one where it leaves the path.
+                    rest = len(chain) - sum(len(loop) - 1 for loop in loops)
                     logger.debug(
-                        f"relation {relation_id}: dropped an open {role} path of {len(chain)} points"
+                        f"relation {relation_id}: dropped an open {role} path of {rest} points"
                     )
         return rings
 
@@ -1190,8 +1194,8 @@ def _by_angle(p: _Point, ends: list[_Point]) -> None:
 class _Graph:
     """Edges with each vertex's neighbors in cyclic angle order, and the cycles around faces.
 
-    A directed edge's face lies on its left, so the next edge of a face turns furthest
-    right.
+    A directed edge's face lies on its left, so the next edge of a face is the sharpest
+    left turn: the edge nearest clockwise of the reversed one.
     """
 
     def __init__(self, edges: list[tuple[_Point, _Point]]) -> None:
@@ -1218,7 +1222,7 @@ class _Graph:
                 self.cycles.append(cycle)
 
     def rings(self, bounding: set[tuple[_Point, _Point]]) -> list[_Ring]:
-        """Simple rings of the *bounding* edges, each turning furthest right where they meet."""
+        """Simple rings of the *bounding* edges, each turning sharpest left where they meet."""
         rings: list[_Ring] = []
         seen: set[tuple[_Point, _Point]] = set()
         for first in self.slot:
