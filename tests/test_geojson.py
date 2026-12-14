@@ -928,3 +928,23 @@ def test_holes_filling_their_shell_leave_no_whole_shell_around_an_island():
     feat = _relation_to_feature({**rel, "members": [shell, left, right, island]})
     assert feat is not None
     assert all(_signed_area(p[0]) < 8 for p in feat["geometry"]["coordinates"])
+
+
+def test_holes_around_gaps_stay_apart_in_linear_time():
+    """A strip of holes three cells tall that encloses 640 gaps is left as it is, fast."""
+    import time
+
+    from tiny_osm._geojson import _build_polygons
+
+    def cell(x: int, y: int) -> list[list[float]]:
+        return [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1], [x, y]]
+
+    k = 640
+    middle = [cell(x, 1) for x in range(0, 2 * k + 1, 2)]
+    rows = [cell(x, y) for y in (0, 2) for x in range(2 * k + 1)]
+    holes = [*middle[1:-1], middle[0], middle[-1], *rows]
+    shell = [[-1, -1], [2 * k + 2, -1], [2 * k + 2, 4], [-1, 4], [-1, -1]]
+    start = time.perf_counter()
+    polygons = _build_polygons([shell], holes, 1)
+    assert time.perf_counter() - start < 1.0
+    assert len(polygons[0]) == len(holes) + 1
