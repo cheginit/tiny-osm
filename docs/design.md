@@ -383,9 +383,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     servers, in any order, reads the file and sends no request. An empty password and
     the spelling of a percent escape do not count (RFC 3986 6.2.2), except that an
     escaped `.` stays escaped, since decoding it can form a dot segment that names
-    another path; a plain URL keeps the key it had in 0.2.0. An unreadable file, or one
-    that a mirror's answer would fail as an error (D-13), is logged and fetched again.
-    Entries never expire. Without either setting nothing is cached.
+    another path; a URL with a path and neither keeps the key it had in 0.2.0. An
+    unreadable file, or one that a mirror's answer would fail as an error (D-13), is
+    logged and fetched again. Entries never expire. Without either setting nothing is
+    cached.
 - **Why:** Reruns in CI, notebooks, and Lambda repeat the same queries, and every repeat
     spends a slot on a shared server (D-07). The query text holds the bounding box,
     filter, node choice, and date. The servers belong in the key because a regional

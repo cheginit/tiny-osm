@@ -95,6 +95,7 @@ def _normalize_server(server: str) -> str:
 
 
 _ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+_STRAY_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 # "." stays escaped: a decoded %2E can form a dot segment, which names another path.
 _UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_~")
 
@@ -102,6 +103,11 @@ _UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 def _one_escape(match: re.Match[str]) -> str:
     char = chr(int(match[1], 16))
     return char if char in _UNRESERVED else match[0].upper()
+
+
+def _escapes_in_one_form(text: str) -> str:
+    # A stray "%" could join a decoded character into a new escape, so such text stays as is.
+    return text if _STRAY_PERCENT.search(text) else _ESCAPE.sub(_one_escape, text)
 
 
 def server_identity(server: str) -> str:
@@ -114,9 +120,13 @@ def server_identity(server: str) -> str:
     cut = min((i for i in (rest.find("/"), rest.find("?")) if i >= 0), default=len(rest))
     authority, tail = rest[:cut], rest[cut:]
     userinfo, at, host = authority.rpartition("@")
-    if at and userinfo.endswith(":"):
-        authority = f"{userinfo[:-1]}@{host}"
-    return f"{scheme}://{authority}{_ESCAPE.sub(_one_escape, tail)}"
+    if at:
+        user, _colon, password = userinfo.partition(":")
+        userinfo = _escapes_in_one_form(user) + (
+            f":{_escapes_in_one_form(password)}" if password else ""
+        )
+        authority = f"{userinfo}@{host}"
+    return f"{scheme}://{authority}{_escapes_in_one_form(tail)}"
 
 
 _URL = re.compile(r"https?://[^\s'\"<>]+")
