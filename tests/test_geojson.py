@@ -1385,7 +1385,7 @@ def test_sweep_line_under_long_parallel_strips_shifts_linearly(monkeypatch):
     _grows_linearly(run, 8192)
 
 
-def test_inner_rings_by_shells_sharing_a_vertex_locate_in_linear_time(monkeypatch):
+def test_inner_rings_by_shells_sharing_a_vertex_place_with_no_containment_test(monkeypatch):
     """800 triangles that share a vertex hold their 800 holes with no ring containment test."""
     from tiny_osm import _geojson
 
@@ -1398,20 +1398,14 @@ def test_inner_rings_by_shells_sharing_a_vertex_locate_in_linear_time(monkeypatc
         return contains(self, point, scale)
 
     monkeypatch.setattr(_geojson._Chains, "contains", counted)
-
-    def run(n: int) -> float:
-        nonlocal calls
-        calls = 0
-        shells = [[(0, 0), (10, 20 * i), (10, 20 * i + 10), (0, 0)] for i in range(n)]
-        holes = [
-            [(5, 10 * i + 1), (6, 12 * i + 1), (6, 12 * i + 3), (5, 10 * i + 1)] for i in range(n)
-        ]
-        fill = _geojson._EvenOdd(shells, holes, 1)
-        assert fill.swept
-        assert all(fill.kept)
-        return calls / 1e4
-
-    _grows_linearly(run, 800)
+    n = 800
+    shells = [[(0, 0), (10, 20 * i), (10, 20 * i + 10), (0, 0)] for i in range(n)]
+    holes = [[(5, 10 * i + 1), (6, 12 * i + 1), (6, 12 * i + 3), (5, 10 * i + 1)] for i in range(n)]
+    fill = _geojson._EvenOdd(shells, holes, 1)
+    assert fill.swept
+    assert all(fill.kept)
+    assert [len(p) for p in fill.polygons()] == [2] * n
+    assert calls == 0
 
 
 def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
