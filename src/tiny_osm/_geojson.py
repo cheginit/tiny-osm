@@ -949,8 +949,9 @@ class FeatureMerger:
     def __init__(self, *, node_ids: bool = False) -> None:
         self._node_ids = node_ids
         # Per element, the incomplete-way count and feature of its best copy so far, or
-        # None while no copy converts.
-        self._best: dict[tuple[str, int], tuple[int, dict[str, Any]] | None] = {}
+        # None while no copy converts.  A complete relation whose rings fill nothing keeps
+        # the feature None.
+        self._best: dict[tuple[str, int], tuple[int, dict[str, Any] | None] | None] = {}
 
     def add(self, response: dict[str, Any]) -> None:
         """Convert and merge one Overpass response."""
@@ -960,19 +961,23 @@ class FeatureMerger:
             key = (el["type"], el["id"])
             # Copies from other tiles or mirrors can differ at an extract's edge: the copy
             # with the fewest incomplete ring ways that still converts wins, the first on
-            # a tie.
+            # a tie.  A complete relation with members wins even when its rings cancel to
+            # nothing.
             incomplete = _incomplete_ways(el)
             best = self._best.get(key)
             if best is not None and best[0] <= incomplete:
                 continue
-            if (feature := _element_to_feature(el, node_ids=self._node_ids)) is not None:
+            feature = _element_to_feature(el, node_ids=self._node_ids)
+            if feature is not None or (
+                incomplete == 0 and el["type"] == "relation" and el.get("members")
+            ):
                 self._best[key] = (incomplete, feature)
             else:
                 self._best.setdefault(key, None)
 
     def collection(self) -> dict[str, Any]:
         """Return the merged GeoJSON FeatureCollection dict."""
-        features = [best[1] for best in self._best.values() if best is not None]
+        features = [best[1] for best in self._best.values() if best and best[1]]
         return {"type": "FeatureCollection", "features": features}
 
 
