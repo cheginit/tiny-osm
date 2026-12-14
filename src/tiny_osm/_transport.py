@@ -66,7 +66,11 @@ def _normalize_server(server: str) -> str:
     except httpx2.InvalidURL as exc:
         msg = f"server {server!r} is not a valid URL: {exc}"
         raise ValidationError(msg) from exc
-    if url.scheme not in ("http", "https") or not url.host or not 0 < (url.port or 1) < 65536:
+    if (
+        url.scheme not in ("http", "https")
+        or not url.host
+        or not 0 < (1 if url.port is None else url.port) < 65536
+    ):
         msg = f"server {server!r} is not an http or https URL"
         raise ValidationError(msg)
     return str(url.copy_with(fragment=None))  # a fragment never reaches the server
