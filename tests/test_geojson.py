@@ -277,7 +277,7 @@ class TestAssembleRings:
         b = [(0, 0), (1, 0)]  # touches a's head
         c = [(0, 1), (0, 0)]
         rings = _assemble_rings([a, b, c])
-        assert rings == [[(1, 0), (1, 1), (0, 1), (0, 0), (1, 0)]]
+        assert rings == [[(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]]
 
     def test_rings_sharing_a_vertex_stay_separate(self):
         # Two squares touching at (0, 0), their halves interleaved in member order.
@@ -286,8 +286,8 @@ class TestAssembleRings:
         b = [(1, 1), (0, 1), (0, 0)]
         d = [(-1, -1), (0, -1), (0, 0)]
         rings = _assemble_rings([a, c, b, d])
-        assert sorted(rings) == [
-            [(0, 0), (-1, 0), (-1, -1), (0, -1), (0, 0)],
+        assert rings == [
+            [(-1, -1), (0, -1), (0, 0), (-1, 0), (-1, -1)],
             [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)],
         ]
 

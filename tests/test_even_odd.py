@@ -852,15 +852,52 @@ _STRAYS = [
 @pytest.mark.parametrize(("members", "area"), [c[1:] for c in _STRAYS], ids=[c[0] for c in _STRAYS])
 def test_edges_on_no_ring_drop_in_every_variant(members, area):
     """A spur, a stray path, or a tail drops; the rings it touches stay, in every variant."""
-    first = None
+    first = _relation_to_feature(_relation(members))
+    assert first is not None
+    got = shape(first["geometry"])
+    assert got.is_valid
+    assert got.area == area
     for variant in _stitch_variants(members):
-        feature = _relation_to_feature(_relation(variant))
-        assert feature is not None
-        got = shape(feature["geometry"])
-        assert got.is_valid
-        assert got.area == area
-        first = got if first is None else first
-        assert got.equals(first)
+        assert _relation_to_feature(_relation(variant)) == first
+
+
+def test_inner_rings_sharing_a_way_given_once_keep_one_outline():
+    """Three paths join two junctions, and every variant keeps the same two as a hole.
+
+    The walk starts at (2, 1), the lower junction, on the path that turns least left of
+    the angle -pi: the right square's bottom.  It closes along the shared way, so the right
+    square is the hole, and the left square's other three sides drop.
+    """
+    left, shared, right = (
+        [(2, 1), (1, 1), (1, 2), (2, 2)],
+        [(2, 1), (2, 2)],
+        [(2, 1), (3, 1), (3, 2), (2, 2)],
+    )
+    members = [("outer", _square(0, 6)), ("inner", left), ("inner", shared), ("inner", right)]
+    first = _relation_to_feature(_relation(members))
+    assert first is not None
+    assert shape(first["geometry"]).equals(Polygon(_square(0, 6), [_box(2, 1, 3, 2)]))
+    variants = list(_stitch_variants(members))
+    # The left square closed with the right sides open, and the outline of both closed.
+    variants.append([members[0], ("inner", [*shared, *left[-2::-1]]), ("inner", right)])
+    variants.append([members[0], ("inner", [*right, *left[-2::-1]]), ("inner", shared)])
+    for variant in variants:
+        assert _relation_to_feature(_relation(variant)) == first
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [("outer", _square(0, 4)), ("outer", _box(4, 4, 8, 8))],
+        [("outer", _square(0, 6)), ("inner", _U_HOLE), ("inner", _box(1, 4, 5, 5))],
+        [("outer", _square(0, 10)), ("outer", _square(2, 8)), ("inner", _square(1, 9))],
+    ],
+    ids=["shells touching at a vertex", "U hole and cap", "nested rings"],
+)
+def test_valid_relation_output_does_not_depend_on_its_ways(members):
+    first = _relation_to_feature(_relation(members))
+    for variant in _stitch_variants(members):
+        assert _relation_to_feature(_relation(variant)) == first
 
 
 def test_doubled_spur_edge_drops_with_the_spur():
