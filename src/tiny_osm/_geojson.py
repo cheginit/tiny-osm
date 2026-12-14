@@ -32,11 +32,11 @@ from collections import defaultdict, deque
 from fractions import Fraction
 from functools import cmp_to_key
 from itertools import pairwise, takewhile
-from math import atan2, floor
+from math import floor
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
 from tiny_osm._logging import logger
 
@@ -143,7 +143,7 @@ def _coords_from_geometry(geom: list[dict[str, float] | None]) -> list[list[floa
     return coords
 
 
-def _is_closed(coords: list[list[float]]) -> bool:
+def _is_closed(coords: Sequence[Sequence[float]]) -> bool:
     """A ring needs at least 4 points (3 unique + closure) and equal endpoints."""
     return len(coords) >= 4 and coords[0] == coords[-1] and len({(x, y) for x, y in coords}) >= 3
 
@@ -260,31 +260,38 @@ def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str,
 # Multipolygon ring assembly
 # ---------------------------------------------------------------------------
 
+# Relations are assembled on the OSM grid of 1e-7 degrees, in integer units, where every
+# predicate is exact.
+_Point = tuple[int, int]
+_Ring = list[_Point]
+_Box = tuple[int, int, int, int]
 
-_Ring = list[list[float]]
+
+def _grid_way(coords: list[list[float]]) -> _Ring:
+    """*coords* on the 1e-7 degree grid, in integer units.
+
+    Overpass sends at most 7 decimals, which round back to the same floats.  Repeats that
+    snapping makes split off as degenerate loops in `_split_at_repeats`.
+    """
+    return [(round(x * 1e7), round(y * 1e7)) for x, y in coords]
 
 
-def _split_at_repeats(ring: list[list[float]]) -> list[list[list[float]]]:
+def _split_at_repeats(ring: _Ring) -> list[_Ring]:
     """Split a closed chain that passes through a vertex twice into simple rings."""
-    loops: list[list[list[float]]] = []
-    stack: list[list[float]] = []
-    position: dict[tuple[float, float], int] = {}
+    loops: list[_Ring] = []
+    stack: _Ring = []
+    position: dict[_Point, int] = {}
     for point in ring:
-        key = (point[0], point[1])
-        if key in position:
-            start = position[key]
+        if point in position:
+            start = position[point]
             loops.append([*stack[start:], point])
-            for x, y in stack[start + 1 :]:
-                del position[x, y]
+            for p in stack[start + 1 :]:
+                del position[p]
             del stack[start + 1 :]
         else:
-            position[key] = len(stack)
+            position[point] = len(stack)
             stack.append(point)
     return loops
-
-
-def _endpoint(point: list[float]) -> tuple[float, float]:
-    return (point[0], point[1])
 
 
 class _OpenWays:
@@ -295,11 +302,10 @@ class _OpenWays:
         self.alive = [True] * len(ways)
         self.first = 0
         # Ids run last to first, so stitched ways pop off the end.
-        self.at: dict[tuple[float, float], list[int]] = defaultdict(list)
-        self.between: dict[tuple[tuple[float, float], tuple[float, float]], list[int]]
-        self.between = defaultdict(list)
+        self.at: dict[_Point, list[int]] = defaultdict(list)
+        self.between: dict[tuple[_Point, _Point], list[int]] = defaultdict(list)
         for i in reversed(range(len(ways))):
-            a, b = _endpoint(ways[i][0]), _endpoint(ways[i][-1])
+            a, b = ways[i][0], ways[i][-1]
             self.at[a].append(i)
             self.at[b].append(i)
             self.between[min(a, b), max(a, b)].append(i)
@@ -318,9 +324,8 @@ class _OpenWays:
             ids.pop()
         return ids[-1] if ids else None
 
-    def next_for(self, head: list[float], tail: list[float]) -> int | None:
+    def next_for(self, h: _Point, t: _Point) -> int | None:
         """The way to join: one that closes the chain, else one at its tail, else its head."""
-        h, t = _endpoint(head), _endpoint(tail)
         for ids in (self.between.get((min(h, t), max(h, t))), self.at.get(t), self.at.get(h)):
             if (i := self._first_alive(ids)) is not None:
                 return i
@@ -341,7 +346,7 @@ def _assemble_rings(ways: list[_Ring]) -> list[_Ring]:
     closed are logged and dropped.
     """
     closed: list[_Ring] = []
-    remaining: list[list[list[float]]] = []
+    remaining: list[_Ring] = []
     for way in ways:
         if len(way) < 2:
             continue
@@ -370,23 +375,23 @@ def _assemble_rings(ways: list[_Ring]) -> list[_Ring]:
     return closed
 
 
-def _ring_area(ring: list[list[float]]) -> float:
-    """Absolute shoelace area of a closed ring."""
-    return abs(_signed_area(ring))
+def _area2(ring: _Ring) -> int:
+    """Twice the shoelace area of a closed ring, positive when it runs counterclockwise."""
+    return sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in pairwise(ring))
 
 
-def _touching_boxes(boxes: list[tuple[float, float, float, float]]) -> list[tuple[int, int]]:
+def _touching_boxes(boxes: list[_Box]) -> list[tuple[int, int]]:
     """Pairs of boxes ``(xmin, xmax, ymin, ymax)`` that overlap or touch.
 
     A sweep in x keeps the open boxes in rows about one box tall, so a box meets only the
     open boxes in its own rows. The sweep runs in y instead when boxes then cross fewer rows.
     """
 
-    def crossings(lo: int) -> tuple[int, float]:
+    def crossings(lo: int) -> tuple[int, int]:
         sizes = sorted(b[lo + 1] - b[lo] for b in boxes)
         span = max(b[lo + 1] for b in boxes) - min(b[lo] for b in boxes)
-        size = max(sizes[len(sizes) // 2], span / len(boxes)) or 1.0
-        return sum(floor(b[lo + 1] / size) - floor(b[lo] / size) for b in boxes), size
+        size = max(sizes[len(sizes) // 2], span // len(boxes)) or 1
+        return sum(b[lo + 1] // size - b[lo] // size for b in boxes), size
 
     (crossed, height), (crossed_in_y, width) = crossings(2), crossings(0)
     if crossed_in_y < crossed:
@@ -395,15 +400,15 @@ def _touching_boxes(boxes: list[tuple[float, float, float, float]]) -> list[tupl
     pairs: list[tuple[int, int]] = []
     for i in sorted(range(len(boxes)), key=lambda i: boxes[i][0]):
         x0, _, y0, y1 = boxes[i]
-        first = floor(y0 / height)
-        for row in range(first, floor(y1 / height) + 1):
+        first = y0 // height
+        for row in range(first, y1 // height + 1):
             open_boxes = rows[row] = [j for j in rows[row] if boxes[j][1] >= x0]
             pairs += [
                 (i, j)
                 for j in open_boxes
                 if boxes[j][2] <= y1
                 and y0 <= boxes[j][3]
-                and max(first, floor(boxes[j][2] / height)) == row  # the pair's first shared row
+                and max(first, boxes[j][2] // height) == row  # the pair's first shared row
             ]
             open_boxes.append(i)
     return pairs
@@ -414,11 +419,7 @@ def _touching_boxes(boxes: list[tuple[float, float, float, float]]) -> list[tupl
 # ---------------------------------------------------------------------------
 
 
-_Point = tuple[float, float]
-_Box = tuple[float, float, float, float]
-
-
-def _on_segment(p: list[float], a: list[float], b: list[float], *, slack: bool) -> bool:
+def _on_segment(p: _Point, a: _Point, b: _Point, *, slack: bool) -> bool:
     """Return ``True`` if *p* lies on segment *a*-*b*.
 
     *p* must lie in the segment's box.  With *slack*, its distance from the line may be a
@@ -436,6 +437,37 @@ def _on_segment(p: list[float], a: list[float], b: list[float], *, slack: bool) 
     return (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
 
 
+def _side(a: float, b: float) -> int:
+    """The sign of ``a - b``, or 0 when rounding in the products *a* and *b* could flip it."""
+    c = a - b
+    if abs(c) <= (abs(a) + abs(b)) * 2**-50:
+        return 0
+    return 1 if c > 0 else -1
+
+
+def _crossing(p1: _Point, p2: _Point, q1: _Point, q2: _Point) -> _Point | None:
+    """The grid point nearest where segments *p1*-*p2* and *q1*-*q2* properly cross, if they do.
+
+    A coordinate halfway between grid points rounds up.
+    """
+    ux, uy, vx, vy = p2[0] - p1[0], p2[1] - p1[1], q2[0] - q1[0], q2[1] - q1[1]
+    s1 = _side(ux * (q1[1] - p1[1]), uy * (q1[0] - p1[0]))
+    s2 = _side(ux * (q2[1] - p1[1]), uy * (q2[0] - p1[0]))
+    s3 = _side(vx * (p1[1] - q1[1]), vy * (p1[0] - q1[0]))
+    s4 = _side(vx * (p2[1] - q1[1]), vy * (p2[0] - q1[0]))
+    if s1 * s2 <= 0 and s3 * s4 <= 0:
+        # The float sides rule out only sure misses; exact arithmetic decides the rest.
+        (ax, ay), (bx, by), (cx, cy), (dx, dy) = (map(Fraction, p) for p in (p1, p2, q1, q2))
+        ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
+        if den := vx * uy - vy * ux:
+            t = (vx * (cy - ay) - vy * (cx - ax)) / den
+            s = (ux * (cy - ay) - uy * (cx - ax)) / den
+            if 0 < t < 1 and 0 < s < 1:
+                half = Fraction(1, 2)
+                return floor(ax + t * ux + half), floor(ay + t * uy + half)
+    return None
+
+
 def _ring_box(ring: _Ring) -> _Box:
     xs, ys = [p[0] for p in ring], [p[1] for p in ring]
     return min(xs), max(xs), min(ys), max(ys)
@@ -444,9 +476,9 @@ def _ring_box(ring: _Ring) -> _Box:
 class _Spans:
     """A centered interval tree over spans ``(lo, hi, item)``, for the items whose span holds x."""
 
-    def __init__(self, spans: list[tuple[float, float, int]]) -> None:
+    def __init__(self, spans: list[tuple[int, int, int]]) -> None:
         ends = sorted(x for lo, hi, _ in spans for x in (lo, hi))
-        self.center = ends[len(ends) // 2] if ends else 0.0
+        self.center = ends[len(ends) // 2] if ends else 0
         mid = [s for s in spans if s[0] <= self.center <= s[1]]
         self.by_lo = sorted(mid)
         self.by_hi = sorted(mid, key=lambda s: s[1], reverse=True)
@@ -495,84 +527,51 @@ class _Chains:
         self.spans: _Spans | None = None
         self.scans = 0
 
-    def contains(self, point: list[float]) -> bool:
-        """Ray-casting point-in-ring test, for a point off the ring."""
-        x, y = point[0], point[1]
+    def contains(self, point: _Point, scale: int = 1) -> bool:
+        """Ray-casting test for the point *point* / *scale*, off the ring."""
+        x, y = point
         self.scans += 1
         if self.spans is None and self.scans > 8:  # the tree pays off over many points
             spans = [(c[0][0][0], c[0][-1][0], i) for i, c in enumerate(self.chains)]
             self.spans = _Spans([s for s in spans if s[0] < s[1]])  # vertical ones never count
         inside = False
-        for i in range(len(self.chains)) if self.spans is None else self.spans.holding(x):
+        for i in range(len(self.chains)) if self.spans is None else self.spans.holding(x / scale):
             pts = self.chains[i][0]
-            if pts[0][0] <= x < pts[-1][0]:
-                k = bisect_right(pts, x, key=lambda p: p[0]) - 1
+            if pts[0][0] * scale <= x < pts[-1][0] * scale:
+                k = bisect_right(pts, x, key=lambda p: p[0] * scale) - 1
                 (x0, y0), (x1, y1) = pts[k], pts[k + 1]
-                if y < y0 + (y1 - y0) * (x - x0) / (x1 - x0):
+                if (y - y0 * scale) * (x1 - x0) < (y1 - y0) * (x - x0 * scale):
                     inside = not inside
         return inside
 
 
-_RingEdge = tuple[int, int, list[float], list[float]]
-
-
-def _side(a: float, b: float) -> int:
-    """The sign of ``a - b``, or 0 when rounding in the products *a* and *b* could flip it."""
-    c = a - b
-    if abs(c) <= (abs(a) + abs(b)) * 2**-50:
-        return 0
-    return 1 if c > 0 else -1
-
-
-def _crossing(
-    p1: list[float], p2: list[float], q1: list[float], q2: list[float]
-) -> list[float] | None:
-    """The point where segments *p1*-*p2* and *q1*-*q2* properly cross, if they do.
-
-    The point is the lines' exact crossing, rounded, so edges on one line that cross one
-    edge put the same point on it.
-    """
-    ux, uy, vx, vy = p2[0] - p1[0], p2[1] - p1[1], q2[0] - q1[0], q2[1] - q1[1]
-    s1 = _side(ux * (q1[1] - p1[1]), uy * (q1[0] - p1[0]))
-    s2 = _side(ux * (q2[1] - p1[1]), uy * (q2[0] - p1[0]))
-    s3 = _side(vx * (p1[1] - q1[1]), vy * (p1[0] - q1[0]))
-    s4 = _side(vx * (p2[1] - q1[1]), vy * (p2[0] - q1[0]))
-    if s1 * s2 <= 0 and s3 * s4 <= 0:
-        # The float sides rule out only sure misses; exact arithmetic decides the rest.
-        (ax, ay), (bx, by), (cx, cy), (dx, dy) = (map(Fraction, p) for p in (p1, p2, q1, q2))
-        ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
-        if den := vx * uy - vy * ux:
-            t = (vx * (cy - ay) - vy * (cx - ax)) / den
-            s = (ux * (cy - ay) - uy * (cx - ax)) / den
-            if 0 < t < 1 and 0 < s < 1:
-                return [float(ax + t * ux), float(ay + t * uy)]
-    return None
+_Edge = tuple[int, int]  # a ring and the index of the edge's first vertex in it
+_RingEdge = tuple[int, int, _Point, _Point]
 
 
 class _Contacts:
-    """Where rings meet: each other's vertices on their edges, crossings, and links."""
+    """Where rings meet: vertices on edges, crossings rounded to the grid, and links."""
 
     def _insert(self, first: _RingEdge, second: _RingEdge) -> bool:
         """Mark the ends of *second* that lie inside the edge *first* for insertion there."""
         (a, ea, p1, p2), (b, _, q1, q2) = first, second
         found = False
         for q in (q1, q2):
-            # A ring's own vertices are input, so only another ring's need the slack.
-            if q not in (p1, p2) and _on_segment(q, p1, p2, slack=a != b):
+            if q not in (p1, p2) and _on_segment(q, p1, p2, slack=False):
                 self.splits[a, ea].append((q, b))
-                self.on[b, a].add((q[0], q[1]))
+                self.on[b, a].add(q)
                 found = True
         return found
 
     def _meet(self, first: _RingEdge, second: _RingEdge) -> None:
         (a, ea, p1, p2), (b, eb, q1, q2) = first, second
         link = self._insert(first, second) | self._insert(second, first)
-        shared = [(p[0], p[1]) for p in (p1, p2) if p in (q1, q2)]
+        shared = [p for p in (p1, p2) if p in (q1, q2)]
         if shared and a != b:
             self.on[a, b].update(shared)
             self.on[b, a].update(shared)
             link = True
-        elif not shared and not link and (point := _crossing(p1, p2, q1, q2)) is not None:
+        elif not (shared or link) and (point := _crossing(p1, p2, q1, q2)):
             self.splits[a, ea].append((point, b))
             self.splits[b, eb].append((point, a))
             link = True
@@ -583,16 +582,17 @@ class _Contacts:
         """Meet every edge of one chain with each edge of the other whose box touches it."""
         (a, ca), (b, cb) = first, second
         (pa, fa, sa), (pb, fb, sb) = chains[a].chains[ca], chains[b].chains[cb]
+        # Whether y falls along each chain, so its ends bound a stretch of it.
+        fall_a, fall_b = pa[-1][1] < pa[0][1], pb[-1][1] < pb[0][1]
         stack = [(0, len(pa) - 1, 0, len(pb) - 1)]
         while stack:
             i, j, k, m = stack.pop()
             (ax0, ay0), (ax1, ay1), (bx0, by0), (bx1, by1) = pa[i], pa[j], pb[k], pb[m]
-            if (
-                ax1 < bx0
-                or bx1 < ax0
-                or max(ay0, ay1) < min(by0, by1)
-                or max(by0, by1) < min(ay0, ay1)
-            ):
+            if fall_a:
+                ay0, ay1 = ay1, ay0
+            if fall_b:
+                by0, by1 = by1, by0
+            if ax1 < bx0 or bx1 < ax0 or ay1 < by0 or by1 < ay0:
                 continue
             if j - i > 1 and j - i >= m - k:
                 mid = (i + j) // 2
@@ -606,11 +606,11 @@ class _Contacts:
                 self._meet((a, ea, pa[i], pa[j]), (b, eb, pb[k], pb[m]))
 
     def __init__(self, chains: list[_Chains]) -> None:
-        # Points to insert in a ring's edge, keyed by (ring, edge), each with its source ring.
-        self.splits: dict[tuple[int, int], list[tuple[list[float], int]]] = defaultdict(list)
+        # Points to insert in an edge, each with its source ring.
+        self.splits: dict[_Edge, list[tuple[_Point, int]]] = defaultdict(list)
         # Ring pairs (a <= b) that touch or cross; (a, a) when a ring touches itself.
         self.links: set[tuple[int, int]] = set()
-        # Under (a, b), the vertices of ring a on ring b's boundary.
+        # Under (a, b), the vertices of ring a on ring b's edges.
         self.on: dict[tuple[int, int], set[_Point]] = defaultdict(set)
         boxes: list[_Box] = []
         owners: list[tuple[int, int]] = []
@@ -634,24 +634,22 @@ def _filled(state: _State) -> bool:
 
 
 def _by_angle(p: _Point, ends: list[_Point]) -> None:
-    """Sort *ends* by their angle around *p*, from -pi; at one float angle, by exact turn."""
-    angle = {q: atan2(q[1] - p[1], q[0] - p[0]) for q in ends}
-    ends.sort(key=angle.__getitem__)
-    if len(set(angle.values())) == len(ends):
-        return
+    """Sort *ends* counterclockwise around *p*, from the angle -pi."""
+    px, py = p
 
-    def turn(a: _Point, b: _Point) -> int:
-        if angle[a] != angle[b]:
-            return -1 if angle[a] < angle[b] else 1
-        (px, py), (ax, ay), (bx, by) = (map(Fraction, v) for v in (p, a, b))
-        cross = (ax - px) * (by - py) - (ay - py) * (bx - px)
+    def compare(a: _Point, b: _Point) -> int:
+        ax, ay, bx, by = a[0] - px, a[1] - py, b[0] - px, b[1] - py
+        # Angles in (-pi, 0] come before angles in (0, pi].
+        if (low := ay < 0 or (ay == 0 and ax > 0)) != (by < 0 or (by == 0 and bx > 0)):
+            return -1 if low else 1
+        cross = ax * by - ay * bx
         return (cross < 0) - (cross > 0)
 
-    ends.sort(key=cmp_to_key(turn))
+    ends.sort(key=cmp_to_key(compare))
 
 
 class _Graph:
-    """Edges with each vertex's neighbors in angle order, and the cycles around faces.
+    """Edges with each vertex's neighbors in cyclic angle order, and the cycles around faces.
 
     A directed edge's face lies on its left, so the next edge of a face turns furthest
     right.
@@ -664,7 +662,8 @@ class _Graph:
             self.around[q].append(p)
         self.slot: dict[tuple[_Point, _Point], int] = {}
         for p, ends in self.around.items():
-            _by_angle(p, ends)
+            if len(ends) > 2:  # two ends are in cyclic order either way
+                _by_angle(p, ends)
             for i, q in enumerate(ends):
                 self.slot[p, q] = i
         self.face: dict[tuple[_Point, _Point], int] = {}
@@ -690,7 +689,7 @@ class _Graph:
             while edge not in seen:
                 seen.add(edge)
                 p, q = edge
-                ring.append([p[0], p[1]])
+                ring.append(p)
                 ends, i = self.around[q], self.slot[q, p] - 1
                 while (q, ends[i % len(ends)]) not in bounding:
                     i -= 1
@@ -714,7 +713,8 @@ def _faces(paths: list[tuple[list[_Point], _State]], outside: _State) -> list[_R
     graph = _Graph(list(flips))
     # Every neighbor of the lowest vertex lies right of it, so the last turns furthest left.
     low = min(graph.around)
-    state = {graph.face[low, graph.around[low][-1]]: outside}
+    _by_angle(low, ends := list(graph.around[low]))
+    state = {graph.face[low, ends[-1]]: outside}
     queue = list(state)
     for c in queue:
         for p, q in graph.cycles[c]:
@@ -728,14 +728,14 @@ def _faces(paths: list[tuple[list[_Point], _State]], outside: _State) -> list[_R
 
 
 def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_Point]:
-    """*ring* with the points other kept rings put on its edges."""
-    pts: list[_Point] = [(ring[0][0], ring[0][1])]
+    """*ring* with the points of kept rings on its edges, in order along each edge."""
+    pts = [ring[0]]
     for k, (a, b) in enumerate(pairwise(ring)):
         if extra := contacts.splits.get((r, k)):
-            ax, ay = a
-            on = {(p[0], p[1]) for p, source in extra if kept[source]}
-            pts += sorted(on, key=lambda p: abs(p[0] - ax) + abs(p[1] - ay))
-        pts.append((b[0], b[1]))
+            (ax, ay), ux, uy = a, b[0] - a[0], b[1] - a[1]
+            on = {p for p, source in extra if kept[source]} - {a, b}
+            pts += sorted(on, key=lambda p: (p[0] - ax) * ux + (p[1] - ay) * uy)
+        pts.append(b)
     return pts
 
 
@@ -747,10 +747,14 @@ def _with_holes(
     if len(shells) == 1:
         polygons[0] += holes
         return polygons
-    points = [[(h[0][0] + h[1][0]) / 2, (h[0][1] + h[1][1]) / 2] for h in holes]
-    boxes = [_ring_box(shell) for shell, _ in shells] + [(x, x, y, y) for x, y in points]
+    # Twice the midpoint of each hole's first edge, which lies off every shell.
+    points = [(h[0][0] + h[1][0], h[0][1] + h[1][1]) for h in holes]
+    boxes = [
+        (2 * x0, 2 * x1, 2 * y0, 2 * y1) for x0, x1, y0, y1 in (_ring_box(s) for s, _ in shells)
+    ]
+    boxes += [(x, x, y, y) for x, y in points]
     owner: list[int | None] = [None] * len(holes)
-    areas: dict[int, float] = {}
+    areas: dict[int, int] = {}
     chains: dict[int, _Chains] = {}
     for i, j in _touching_boxes(boxes) if holes else []:
         s, h = min(i, j), max(i, j) - len(shells)
@@ -759,8 +763,8 @@ def _with_holes(
         if s not in chains:
             shell, index = shells[s]
             chains[s] = index or _Chains(shell)
-            areas[s] = _ring_area(shell)
-        if chains[s].contains(points[h]) and ((o := owner[h]) is None or areas[s] < areas[o]):
+            areas[s] = abs(_area2(shell))
+        if chains[s].contains(points[h], 2) and ((o := owner[h]) is None or areas[s] < areas[o]):
             owner[h] = s
     for hole, s in zip(holes, owner, strict=True):
         if s is None:
@@ -787,7 +791,7 @@ class _EvenOdd:
             if (o, i) not in self.contacts.links:
                 if chains.contains(ring[0]):
                     return True
-            elif all((p[0], p[1]) in self.contacts.on[i, o] or chains.contains(p) for p in ring):
+            elif all(p in self.contacts.on[i, o] or chains.contains(p) for p in ring):
                 return True
         logger.debug(f"relation {self.relation_id}: inner ring lies in no outer ring")
         return False
@@ -808,7 +812,7 @@ class _EvenOdd:
         inner = frozenset({0})
         self.flip = [frozenset({0, r + 1}) if r < self.outers else inner for r in range(len(rings))]
 
-    def _outside(self, point: list[float], members: set[int]) -> _State:
+    def _outside(self, point: _Point, members: set[int]) -> _State:
         """The state at *point*, off every ring in *members*, from the other kept rings."""
         state: _State = frozenset()
         for b in {b for a in members for b in self.partners[a]} - members:
@@ -849,7 +853,7 @@ class _EvenOdd:
                 (r,) = members
                 ring, state = self.rings[r], self._outside(self.rings[r][0], {r})
                 if _filled(state) != _filled(inside := state ^ self.flip[r]):
-                    ccw = _signed_area(ring) > 0
+                    ccw = _area2(ring) > 0
                     if _filled(inside):
                         shells.append((ring if ccw else ring[::-1], self.chains[r]))
                     else:
@@ -859,8 +863,8 @@ class _EvenOdd:
                 (_noded(self.rings[r], r, self.contacts, self.kept), self.flip[r]) for r in members
             ]
             low = min(p for pts, _ in paths for p in pts)
-            for loop in _faces(paths, self._outside([low[0], low[1]], set(members))):
-                area = _signed_area(loop)
+            for loop in _faces(paths, self._outside(low, set(members))):
+                area = _area2(loop)
                 if area > 0:
                     shells.append((loop, None))
                 elif area < 0:
@@ -873,10 +877,10 @@ _AREA_RELATIONS = frozenset({"multipolygon", "boundary"})
 
 
 def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
-    """The outer and inner rings of an area relation's members; none for other relations."""
+    """The outer and inner grid rings of an area relation's members; none for other relations."""
     if (relation.get("tags") or {}).get("type") not in _AREA_RELATIONS:
         return [], []
-    ways: dict[str, list[list[list[float]]]] = {"outer": [], "inner": []}
+    ways: dict[str, list[_Ring]] = {"outer": [], "inner": []}
     for member in relation.get("members", []):
         if member.get("type") != "way":
             continue
@@ -890,7 +894,7 @@ def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]
         # osmnx + JOSM convention for legacy relations.
         role = member.get("role") or "outer"
         if role in ways:
-            ways[role].append(coords)
+            ways[role].append(_grid_way(coords))
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
@@ -902,7 +906,11 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
     outer_rings, inner_rings = _relation_rings(relation)
     if not outer_rings:
         return None
-    polygons = _EvenOdd(outer_rings, inner_rings, relation["id"]).polygons()
+    polygons = [
+        # Dividing by 1e7 gives back each input float of at most 7 decimals.
+        [[[x / 1e7, y / 1e7] for x, y in ring] for ring in polygon]
+        for polygon in _EvenOdd(outer_rings, inner_rings, relation["id"]).polygons()
+    ]
     if not polygons:
         return None
     if len(polygons) == 1:

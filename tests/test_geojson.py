@@ -16,7 +16,6 @@ from tiny_osm._geojson import (
     _is_closed,
     _node_to_feature,
     _relation_to_feature,
-    _ring_area,
     _signed_area,
     _way_to_feature,
     elements_to_features,
@@ -242,70 +241,70 @@ def _member(role: str, coords: list[tuple[float, float]], *, ref: int = 0) -> di
 
 class TestAssembleRings:
     def test_already_closed_ring_passes_through(self):
-        ring = [[0, 0], [1, 0], [1, 1], [0, 0]]
+        ring = [(0, 0), (1, 0), (1, 1), (0, 0)]
         assert _assemble_rings([ring]) == [ring]
 
     def test_two_fragments_forward_stitch(self):
         # Two half-rings that share endpoints: (0,0)->(1,0)->(1,1) and (1,1)->(0,1)->(0,0)
-        a = [[0, 0], [1, 0], [1, 1]]
-        b = [[1, 1], [0, 1], [0, 0]]
+        a = [(0, 0), (1, 0), (1, 1)]
+        b = [(1, 1), (0, 1), (0, 0)]
         rings = _assemble_rings([a, b])
         assert len(rings) == 1
-        assert rings[0][0] == rings[0][-1] == [0, 0]
+        assert rings[0][0] == rings[0][-1] == (0, 0)
         assert len(rings[0]) == 5
 
     def test_two_fragments_reverse_stitch(self):
         # b starts at the wrong end and needs to be reversed
-        a = [[0, 0], [1, 0], [1, 1]]
-        b_reversed = [[0, 0], [0, 1], [1, 1]]  # needs reversal to chain onto a
+        a = [(0, 0), (1, 0), (1, 1)]
+        b_reversed = [(0, 0), (0, 1), (1, 1)]  # needs reversal to chain onto a
         rings = _assemble_rings([a, b_reversed])
-        assert rings == [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]
+        assert rings == [[(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]]
 
     def test_four_fragments_close_square(self):
-        a = [[0, 0], [1, 0]]
-        b = [[1, 0], [1, 1]]
-        c = [[1, 1], [0, 1]]
-        d = [[0, 1], [0, 0]]
+        a = [(0, 0), (1, 0)]
+        b = [(1, 0), (1, 1)]
+        c = [(1, 1), (0, 1)]
+        d = [(0, 1), (0, 0)]
         rings = _assemble_rings([a, b, c, d])
-        assert rings == [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]
+        assert rings == [[(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]]
 
     def test_fragments_listed_out_of_order_close(self):
-        a = [[1, 0], [1, 1], [0, 1]]
-        b = [[0, 0], [1, 0]]  # touches a's head
-        c = [[0, 1], [0, 0]]
+        a = [(1, 0), (1, 1), (0, 1)]
+        b = [(0, 0), (1, 0)]  # touches a's head
+        c = [(0, 1), (0, 0)]
         rings = _assemble_rings([a, b, c])
-        assert rings == [[[1, 0], [1, 1], [0, 1], [0, 0], [1, 0]]]
+        assert rings == [[(1, 0), (1, 1), (0, 1), (0, 0), (1, 0)]]
 
     def test_rings_sharing_a_vertex_stay_separate(self):
         # Two squares touching at (0, 0), their halves interleaved in member order.
-        a = [[0, 0], [1, 0], [1, 1]]
-        c = [[0, 0], [-1, 0], [-1, -1]]
-        b = [[1, 1], [0, 1], [0, 0]]
-        d = [[-1, -1], [0, -1], [0, 0]]
+        a = [(0, 0), (1, 0), (1, 1)]
+        c = [(0, 0), (-1, 0), (-1, -1)]
+        b = [(1, 1), (0, 1), (0, 0)]
+        d = [(-1, -1), (0, -1), (0, 0)]
         rings = _assemble_rings([a, c, b, d])
         assert sorted(rings) == [
-            [[0, 0], [-1, 0], [-1, -1], [0, -1], [0, 0]],
-            [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
+            [(0, 0), (-1, 0), (-1, -1), (0, -1), (0, 0)],
+            [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)],
         ]
 
     def test_chain_through_a_shared_vertex_is_split(self):
         # The chain reaches (0, 0) with no way that closes it there, wanders into the
         # second square first, and comes back: the figure-8 splits into two rings.
-        p = [[1, 1], [0, 1], [0, 0]]
-        r = [[0, 0], [-1, 0], [-1, -1]]
-        s = [[-1, -1], [0, -1], [0, 0]]
-        q1 = [[0, 0], [1, 0]]
-        q2 = [[1, 0], [1, 1]]
+        p = [(1, 1), (0, 1), (0, 0)]
+        r = [(0, 0), (-1, 0), (-1, -1)]
+        s = [(-1, -1), (0, -1), (0, 0)]
+        q1 = [(0, 0), (1, 0)]
+        q2 = [(1, 0), (1, 1)]
         rings = _assemble_rings([p, r, s, q1, q2])
         assert len(rings) == 2
         assert all(len(ring) == 5 and ring[0] == ring[-1] for ring in rings)
         assert all(len({tuple(pt) for pt in ring}) == 4 for ring in rings)
 
     def test_closed_way_through_a_vertex_twice_is_split(self):
-        figure8 = [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [1, 2], [1, 1], [0, 1], [0, 0]]
+        figure8 = [(0, 0), (1, 0), (1, 1), (2, 1), (2, 2), (1, 2), (1, 1), (0, 1), (0, 0)]
         assert sorted(_assemble_rings([figure8])) == [
-            [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
-            [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]],
+            [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)],
+            [(1, 1), (2, 1), (2, 2), (1, 2), (1, 1)],
         ]
 
     def test_loop_nested_in_its_sibling_becomes_a_hole(self):
@@ -314,7 +313,7 @@ class TestAssembleRings:
         feat = _relation_to_feature({**rel, "members": [_member("outer", way)]})
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
-        assert [_ring_area(r) for r in feat["geometry"]["coordinates"]] == [16, 1.5]
+        assert [abs(_signed_area(r)) for r in feat["geometry"]["coordinates"]] == [16, 1.5]
 
     @pytest.mark.parametrize(
         ("self_touching", "between", "expected"),
@@ -336,7 +335,9 @@ class TestAssembleRings:
         feat = _relation_to_feature({**rel, "members": members})
         assert feat is not None
         assert feat["geometry"]["type"] == "MultiPolygon"
-        areas = [[_ring_area(r) for r in polygon] for polygon in feat["geometry"]["coordinates"]]
+        areas = [
+            [abs(_signed_area(r)) for r in polygon] for polygon in feat["geometry"]["coordinates"]
+        ]
         assert sorted(areas) == sorted(expected)
 
     @pytest.mark.parametrize("scale", [1e-7, 1e-5, 1.0])
@@ -345,19 +346,19 @@ class TestAssembleRings:
         b, c = [x + 1.0 * scale, y + 0.3 * scale], [x + 0.2 * scale, y + 0.9 * scale]
         (ax, ay), (bx, by) = [b[0] - x, b[1] - y], [c[0] - x, c[1] - y]
         expected = abs(ax * by - ay * bx) / 2
-        assert _ring_area([[x, y], b, c, [x, y]]) == pytest.approx(expected, rel=1e-9, abs=0)
+        assert abs(_signed_area([[x, y], b, c, [x, y]])) == pytest.approx(expected, rel=1e-9, abs=0)
 
     def test_back_and_forth_fragments_make_no_ring(self):
-        assert _assemble_rings([[[0, 0], [1, 0]], [[1, 0], [0, 0]]]) == []
+        assert _assemble_rings([[(0, 0), (1, 0)], [(1, 0), (0, 0)]]) == []
 
     def test_dangling_fragment_is_dropped(self):
         # Single unclosable segment produces no ring
-        a = [[0, 0], [1, 0]]
+        a = [(0, 0), (1, 0)]
         assert _assemble_rings([a]) == []
 
     def test_two_disjoint_rings(self):
-        ring1 = [[0, 0], [1, 0], [1, 1], [0, 0]]
-        ring2 = [[10, 10], [11, 10], [11, 11], [10, 10]]
+        ring1 = [(0, 0), (1, 0), (1, 1), (0, 0)]
+        ring2 = [(10, 10), (11, 10), (11, 11), (10, 10)]
         rings = _assemble_rings([ring1, ring2])
         assert len(rings) == 2
 
@@ -468,7 +469,7 @@ class TestRelationToFeature:
         rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
         feat = _relation_to_feature({**rel, "members": [outer, inner]})
         assert feat is not None
-        assert [_ring_area(r) for r in feat["geometry"]["coordinates"]] == [area]
+        assert [abs(_signed_area(r)) for r in feat["geometry"]["coordinates"]] == [area]
 
     def test_hole_on_shell_edge_becomes_a_notch(self):
         outer = _member("outer", [(0, 0), (1, 0), (2, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
@@ -483,7 +484,7 @@ class TestRelationToFeature:
         assert {tuple(p) for p in ring} == {
             (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (4, 0), (4, 4), (0, 4)
         }  # fmt: skip
-        assert _ring_area(ring) == 15
+        assert abs(_signed_area(ring)) == 15
 
     @pytest.mark.parametrize(
         ("holes", "area"),
@@ -922,8 +923,8 @@ def test_many_ways_at_one_endpoint_stitch_in_linear_time():
     def run(n: int) -> float:
         ways = []
         for i in range(n):
-            q = [i + 1.0, 1.0]
-            ways += [[q, [i + 0.5, 2.0], [0.0, 0.0]], [[0.0, 0.0], [i + 0.5, 0.5], q]]
+            q = (i + 1.0, 1.0)
+            ways += [[q, (i + 0.5, 2.0), (0.0, 0.0)], [(0.0, 0.0), (i + 0.5, 0.5), q]]
         start = time.perf_counter()
         rings = _assemble_rings(ways)
         elapsed = time.perf_counter() - start
