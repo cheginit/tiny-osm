@@ -29,10 +29,8 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict, deque
-from fractions import Fraction
 from functools import cmp_to_key
 from itertools import pairwise, takewhile
-from math import floor
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
@@ -419,22 +417,14 @@ def _touching_boxes(boxes: list[_Box]) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------------------
 
 
-def _on_segment(p: _Point, a: _Point, b: _Point, *, slack: bool) -> bool:
-    """Return ``True`` if *p* lies on segment *a*-*b*.
-
-    *p* must lie in the segment's box.  With *slack*, its distance from the line may be a
-    few ulps, as a point computed on a sloping edge rounds to; without, it must be exact.
-    """
+def _on_segment(p: _Point, a: _Point, b: _Point) -> bool:
+    """Return ``True`` if *p* lies on segment *a*-*b*."""
     (x, y), (x0, y0), (x1, y1) = p, a, b
-    if not (min(x0, x1) <= x <= max(x0, x1) and min(y0, y1) <= y <= max(y0, y1)):
-        return False
-    cross = abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
-    if cross > (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50:
-        return False
-    if slack:
-        return True
-    (x, y), (x0, y0), (x1, y1) = (map(Fraction, q) for q in (p, a, b))
-    return (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
+    return (
+        (x0 <= x <= x1 or x1 <= x <= x0)
+        and (y0 <= y <= y1 or y1 <= y <= y0)
+        and (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
+    )
 
 
 def _in_pixel(p: _Point, a: _Point, b: _Point) -> bool:
@@ -459,36 +449,22 @@ def _in_pixel(p: _Point, a: _Point, b: _Point) -> bool:
     return True
 
 
-def _side(a: float, b: float) -> int:
-    """The sign of ``a - b``, or 0 when rounding in the products *a* and *b* could flip it."""
-    c = a - b
-    if abs(c) <= (abs(a) + abs(b)) * 2**-50:
-        return 0
-    return 1 if c > 0 else -1
-
-
 def _crossing(p1: _Point, p2: _Point, q1: _Point, q2: _Point) -> _Point | None:
     """The grid point nearest where segments *p1*-*p2* and *q1*-*q2* properly cross, if they do.
 
-    A coordinate halfway between grid points rounds up, so the crossing lies in the point's pixel
-    (see `_in_pixel`).
+    A coordinate halfway between grid points rounds up, so the crossing lies in the point's
+    pixel (see `_in_pixel`).
     """
-    ux, uy, vx, vy = p2[0] - p1[0], p2[1] - p1[1], q2[0] - q1[0], q2[1] - q1[1]
-    s1 = _side(ux * (q1[1] - p1[1]), uy * (q1[0] - p1[0]))
-    s2 = _side(ux * (q2[1] - p1[1]), uy * (q2[0] - p1[0]))
-    s3 = _side(vx * (p1[1] - q1[1]), vy * (p1[0] - q1[0]))
-    s4 = _side(vx * (p2[1] - q1[1]), vy * (p2[0] - q1[0]))
-    if s1 * s2 <= 0 and s3 * s4 <= 0:
-        # The float sides rule out only sure misses; exact arithmetic decides the rest.
-        (ax, ay), (bx, by), (cx, cy), (dx, dy) = (map(Fraction, p) for p in (p1, p2, q1, q2))
-        ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
-        if den := vx * uy - vy * ux:
-            t = (vx * (cy - ay) - vy * (cx - ax)) / den
-            s = (ux * (cy - ay) - uy * (cx - ax)) / den
-            if 0 < t < 1 and 0 < s < 1:
-                half = Fraction(1, 2)
-                return floor(ax + t * ux + half), floor(ay + t * uy + half)
-    return None
+    (ax, ay), (bx, by), (cx, cy), (dx, dy) = p1, p2, q1, q2
+    ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
+    den = vx * uy - vy * ux
+    t = vx * (cy - ay) - vy * (cx - ax)
+    s = ux * (cy - ay) - uy * (cx - ax)
+    if den < 0:
+        den, t, s = -den, -t, -s
+    if not (0 < t < den and 0 < s < den):
+        return None
+    return ax + (2 * t * ux + den) // (2 * den), ay + (2 * t * uy + den) // (2 * den)
 
 
 def _ring_box(ring: _Ring) -> _Box:
@@ -588,9 +564,7 @@ class _Contacts:
         (a, ea, p1, p2), (b, eb, q1, q2) = first, second
         found = False
         for q in (q1, q2, *self.hot[b, eb]) if self.snap else (q1, q2):
-            if q not in (p1, p2) and (
-                _in_pixel(q, p1, p2) if self.snap else _on_segment(q, p1, p2, slack=False)
-            ):
+            if q not in (p1, p2) and self.takes(q, p1, p2):
                 self.splits[a, ea].append((q, b))
                 self.on[b, a].add(q)
                 found = True
@@ -606,9 +580,7 @@ class _Contacts:
             link = True
         elif not (shared or link or self.snap) and (point := _crossing(p1, p2, q1, q2)):
             # A crossing on the grid lies on both edges; one off it needs snap rounding.
-            exact = _on_segment(point, p1, p2, slack=False) and _on_segment(
-                point, q1, q2, slack=False
-            )
+            exact = _on_segment(point, p1, p2) and _on_segment(point, q1, q2)
             self.crossings.append(((a, ea), (b, eb), point, exact))
             if exact:
                 self.splits[a, ea].append((point, b))
@@ -651,6 +623,7 @@ class _Contacts:
         crossings: list[_Crossing] | None = None,
     ) -> None:
         self.snap = crossings is not None
+        self.takes = _in_pixel if self.snap else _on_segment
         # Points to insert in an edge, each with its source ring.
         self.splits: dict[_Edge, list[tuple[_Point, int]]] = defaultdict(list)
         # Ring pairs (a <= b) that touch or cross; (a, a) when a ring touches itself.
