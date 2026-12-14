@@ -35,7 +35,7 @@ from itertools import pairwise, takewhile
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from tiny_osm._logging import logger
 
@@ -595,20 +595,98 @@ def _above(e: _Segment, t: _Segment) -> bool:
     return ie > it
 
 
+def _reaches(e: _Segment, t: _Segment) -> bool:
+    """Whether segment *e* is *t* or lies above it (see `_above`)."""
+    return e is t or _above(e, t)
+
+
 def _crosses(e: _Segment, t: _Segment) -> bool:
     return _crossing(e[0], e[1], t[0], t[1]) is not None
+
+
+# A block of `_Blocks` splits past twice this many items and merges under half of it.
+_LOAD = 256
+
+
+class _Blocks[T]:
+    """A list in an order its caller keeps, stored in blocks of at most ``2 * _LOAD`` items.
+
+    A position, a block and an index in it, comes from bisecting the blocks by their last
+    items and then one block.  An insert or delete shifts the rest of one block, and a
+    split or merge the list of blocks, so each costs O(log n + _LOAD + n / _LOAD) (the
+    blocked list of G. Jenks's sortedcontainers).
+    """
+
+    def __init__(self) -> None:
+        self.blocks: list[list[T]] = []
+
+    def find(self, after: Callable[[T], bool]) -> tuple[int, int]:
+        """The position of the first item for which *after* holds, as it does for all past it."""
+        blocks = self.blocks
+        b = bisect_left(blocks, True, key=lambda block: after(block[-1]))
+        if b == len(blocks):
+            return (b - 1, len(blocks[-1])) if blocks else (0, 0)
+        return b, bisect_left(blocks[b], True, key=after)
+
+    def walk(self, pos: tuple[int, int]) -> Iterator[T]:
+        """The items from *pos* on."""
+        blocks, (b, i) = self.blocks, pos
+        while b < len(blocks):
+            block = blocks[b]
+            while i < len(block):
+                yield block[i]
+                i += 1
+            b, i = b + 1, 0
+
+    def before(self, pos: tuple[int, int]) -> T | None:
+        """The item right before *pos*."""
+        b, i = pos
+        if i:
+            return self.blocks[b][i - 1]
+        return self.blocks[b - 1][-1] if b else None
+
+    def insert(self, pos: tuple[int, int], item: T) -> tuple[T | None, T | None]:
+        """Insert *item* at *pos*, and return the items now right below and above it."""
+        below, above = self.before(pos), next(self.walk(pos), None)
+        blocks, (b, i) = self.blocks, pos
+        if not blocks:
+            blocks.append([])
+        block = blocks[b]
+        block.insert(i, item)
+        if len(block) > 2 * _LOAD:
+            blocks[b : b + 1] = [block[:_LOAD], block[_LOAD:]]
+        return below, above
+
+    def pop(self, pos: tuple[int, int]) -> tuple[T | None, T | None]:
+        """Remove the item at *pos*, and return the items that were right below and above it."""
+        rest = self.walk(pos)
+        next(rest)
+        below, above = self.before(pos), next(rest, None)
+        blocks, (b, i) = self.blocks, pos
+        block = blocks[b]
+        del block[i]
+        if len(block) < _LOAD // 2 and len(blocks) > 1:
+            c = min(b, len(blocks) - 2)
+            merged = blocks[c] + blocks[c + 1]
+            half = len(merged) // 2
+            parts = [merged] if len(merged) <= 2 * _LOAD else [merged[:half], merged[half:]]
+            blocks[c : c + 2] = parts
+        elif not block:
+            del blocks[b]
+        return below, above
 
 
 class _Sweep:
     """Segments that do not cross, from bottom to top along a vertical line swept in x.
 
-    The line at x holds the segments whose x span ``[left, right)`` holds x.
+    The line at x holds the segments whose x span ``[left, right)`` holds x.  Their order
+    does not change while they are on it, so the line keeps them in a `_Blocks`.
     """
 
     def __init__(self) -> None:
         self.starts: dict[int, list[_Segment]] = defaultdict(list)
         self.ends: dict[int, list[_Segment]] = defaultdict(list)
-        self.line: list[_Segment] = []
+        self.line: _Blocks[_Segment] = _Blocks()
 
     def add(self, p: _Point, q: _Point, ring: int, index: int) -> None:
         a, b = (p, q) if p < q else (q, p)
@@ -623,32 +701,30 @@ class _Sweep:
         """
         line = self.line
         for s in self.ends.pop(x, []):
-            i = bisect_left(line, True, key=partial(_above, t=s)) - 1
-            if line[i] is not s:
+            pos = line.find(partial(_reaches, t=s))
+            if next(line.walk(pos), None) is not s:
                 return False  # only crossings leave the line out of order
-            del line[i]
-            if 0 < i < len(line) and _crosses(line[i - 1], line[i]):
+            below, above = line.pop(pos)
+            if below is not None and above is not None and _crosses(below, above):
                 return False
         for s in self.starts.pop(x, []):
-            i = bisect_left(line, True, key=partial(_above, t=s))
-            line.insert(i, s)
-            if (i and _crosses(line[i - 1], s)) or (i + 1 < len(line) and _crosses(s, line[i + 1])):
+            below, above = line.insert(line.find(partial(_above, t=s)), s)
+            if (below is not None and _crosses(below, s)) or (
+                above is not None and _crosses(s, above)
+            ):
                 return False
         return True
 
-    def below(self, p: _Point) -> int:
-        """The number of segments on the line that pass strictly below *p*."""
-        return bisect_left(self.line, True, key=lambda e: _turn(e[0], e[1], p) <= 0)
+    def around(self, p: _Point) -> tuple[_Segment | None, Iterator[_Segment]]:
+        """The segment on the line right below *p*, and those through *p* from bottom to top."""
+        line = self.line
+        pos = line.find(lambda e: _turn(e[0], e[1], p) <= 0)
+        return line.before(pos), takewhile(lambda e: not _turn(e[0], e[1], p), line.walk(pos))
 
-    def through(self, p: _Point) -> list[_Segment]:
-        """The segments on the line that pass through *p*."""
-        top = bisect_left(self.line, True, key=lambda e: _turn(e[0], e[1], p) < 0)
-        return self.line[self.below(p) : top]
-
-    def between(self, p: _Point, q: _Point) -> list[_Segment]:
+    def between(self, p: _Point, q: _Point) -> Iterator[_Segment]:
         """The segments on the line that pass strictly between *p* and *q*, right above it."""
-        bottom = bisect_left(self.line, True, key=lambda e: _turn(e[0], e[1], p) < 0)
-        return self.line[bottom : self.below(q)]
+        pos = self.line.find(lambda e: _turn(e[0], e[1], p) < 0)
+        return takewhile(lambda e: _turn(e[0], e[1], q) > 0, self.line.walk(pos))
 
 
 _RingEdge = tuple[int, int, _Point, _Point]
@@ -804,7 +880,7 @@ class _Contacts:
         active: list[tuple[int, int, int]] = []
         w = 0
         for p in points:
-            for a, _, r, k in sweep.through(p):
+            for a, _, r, k in sweep.around(p)[1]:
                 if a != p:
                     self._touch((r, k), p, at[p])
             while w < len(walls) and walls[w][0] < p[1]:
@@ -1173,8 +1249,7 @@ class _EvenOdd:
             while q < len(queries) and queries[q][0] == x:
                 p, q = queries[q], q + 1
                 states[p] = frozenset()
-                if i := sweep.below(p):
-                    edge = sweep.line[i - 1]
+                if (edge := sweep.around(p)[0]) is not None:
                     g = roots[edge[2]]
                     states[p] = self._over(edge, p, states[lowest[g]], groups[g], ccw.get(edge[2]))
         return states
