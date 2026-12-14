@@ -299,11 +299,11 @@ def _loops(chain: _Ring) -> list[_Ring]:
 
 
 def _odd_edges(ways: list[_Ring]) -> list[_Ring]:
-    """The edges that an odd number of *ways* hold, once each, as ways.
+    """The edges that *ways* hold an odd number of times, once each, as ways.
 
-    Edges given twice cancel, as they do in the even-odd fill, so on noded ways (see
-    `_node`) overlapping and repeated paths leave one edge set, however the members split
-    them.
+    Edges given twice, by two ways or by one, cancel, as they do in the even-odd fill, so
+    on noded ways (see `_node`) overlapping and repeated paths leave one edge set, however
+    the members split them.
     """
     count = Counter((p, q) if p < q else (q, p) for way in ways for p, q in pairwise(way))
     odd: list[_Ring] = []
@@ -333,9 +333,11 @@ def _pieces(ways: list[_Ring]) -> tuple[list[_Ring], set[_Point]]:
     if (
         len(set().union(*ways)) == sum(map(len, ways)) - 2 * len(ways) + len(ends)
         and all(way[0] != way[1] and way[-2] != way[-1] for way in ways)
+        and all(len(way) > 3 or way[0] != way[-1] for way in ways)
         and len(set(twos)) == len(twos)
     ):
-        # No point repeats but where ways end, so no edge repeats and only ends can be junctions.
+        # No point repeats but where ways end, and no way runs out and back over one edge, so
+        # no edge repeats and only ends can be junctions.
         junction = {p for p, k in ends.items() if k != 2}
         pieces = ways
     else:
