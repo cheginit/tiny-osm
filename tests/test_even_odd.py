@@ -155,7 +155,13 @@ def _reference(relation: dict[str, Any]) -> Any:
     # Each block of outer rings covers its points of odd parity.
     groups = _blocks([r for _, r in outer_pairs])
     cover = shapely.union_all([_even_odd([outers[i] for i in group]) for group in groups])
-    lines = shapely.union_all([LineString(r) for _, r in outer_pairs])
+    # An inner vertex on an outer way counts as on the outer boundary, though the way cancels.
+    ways = [
+        [(round(p["lon"] * 1e7), round(p["lat"] * 1e7)) for p in member["geometry"]]
+        for member in relation["members"]
+        if (member["role"] or "outer") == "outer"
+    ]
+    lines = shapely.union_all([LineString(way) for way in ways])
 
     def held(group: list[int]) -> bool:
         points = [Point(p) for i in group for p in inners[i][1]]
@@ -1074,3 +1080,15 @@ def test_doubled_paths_and_spurs_fill_alike_in_every_split(seed):
         _check(relation, _reference(relation))
         assert _relation_to_feature(_relation(second)) == _relation_to_feature(relation)
         _assert_angles_are_distinct(relation)
+
+
+@pytest.mark.parametrize("bend", [(7, 3), (5, 3)], ids=["bend out", "bend in"])
+def test_inner_vertex_on_a_cancelled_outer_path_holds_the_inner(bend):
+    """Two outer ways share the path through *bend*, which cancels; the inner there stays."""
+    outer = [(0, 0), (6, 0), (6, 1), bend, (6, 5), (6, 6), (0, 6), (0, 0)]
+    notch = [(6, 1), bend, (6, 5), (3, 5), (3, 4), (3, 2), (3, 1), (6, 1)]
+    inner = ("inner", [bend, (3, 2), (2, 2), (2, 4), (3, 4), bend])
+    members = [("outer", outer), ("outer", notch), inner]
+    shared = ("outer", [(6, 1), bend, (6, 5)])
+    exposed = [("outer", outer[4:] + outer[1:3]), shared, ("outer", notch[2:]), shared, inner]
+    _one_output([*_orders_and_directions(members), exposed], 22)
