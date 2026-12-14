@@ -1508,3 +1508,47 @@ def test_snap_rounding_stores_each_pixel_once_per_edge(monkeypatch):
         return sum(sizes.values()) / 1e4
 
     _grows_linearly(run, 20)
+
+
+def test_ring_with_many_spurs_assembles_in_linear_time():
+    """A ring of two-point members with a spur at every fourth vertex stays linear."""
+
+    def run(n: int) -> float:
+        ring = [(i, 0) for i in range(n)] + [(n - i, 1) for i in range(n)] + [(0, 0)]
+        ways = [[(i, 0), (i, -1)] for i in range(0, n, 4)]
+        ways += [[a, b] for a, b in pairwise(ring)]
+        start = time.perf_counter()
+        rings = _assemble_rings(ways)
+        elapsed = time.perf_counter() - start
+        assert [len(r) for r in rings] == [len(ring)]
+        return elapsed
+
+    _grows_linearly(run, 16000)
+
+
+def test_rings_joined_by_bridges_assemble_in_linear_time():
+    """A row of squares, each joined to the next by a path on no ring, stays linear."""
+
+    def run(n: int) -> float:
+        ways = []
+        for i in range(n):
+            x = 3 * i
+            ways += [[(x, 0), (x + 1, 0), (x + 1, 1)], [(x + 1, 1), (x, 1), (x, 0)]]
+            ways.append([(x + 1, 1), (x + 3, 0)])
+        start = time.perf_counter()
+        rings = _assemble_rings(ways)
+        elapsed = time.perf_counter() - start
+        assert len(rings) == n
+        return elapsed
+
+    _grows_linearly(run, 8000)
+
+
+def test_huge_ring_with_spurs_needs_no_recursion():
+    """200,000 vertices with spurs make a search deeper than Python's recursion limit."""
+    n = 100_000
+    ring = [(i, 0) for i in range(n)] + [(n - i, 1) for i in range(n)] + [(0, 0)]
+    ways = [[(i, 0), (i, -1)] for i in range(1, n, 2)]
+    ways += [ring[i : i + 3] for i in range(0, len(ring) - 1, 2)]
+    assert n > sys.getrecursionlimit()
+    assert [len(r) for r in _assemble_rings(ways)] == [len(ring)]

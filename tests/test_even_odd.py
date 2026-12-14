@@ -760,3 +760,137 @@ def test_duplicate_member_ways_cancel_in_every_member_order():
         assert got.is_valid
         areas.add(round(got.area, 9))
     assert areas == {18.5}
+
+
+# ---------------------------------------------------------------------------
+# Edges on no ring
+# ---------------------------------------------------------------------------
+
+
+def _stitch_variants(members: list[tuple[str, _Coords]]) -> Iterator[list[tuple[str, _Coords]]]:
+    """*members* in every order, reversed in every combination, split at a vertex, or joined."""
+    yield from (list(order) for order in permutations(members))
+    for mask in range(1, 1 << len(members)):
+        yield [(r, w[::-1] if mask >> i & 1 else w) for i, (r, w) in enumerate(members)]
+    for i, (role, way) in enumerate(members):
+        for j in range(1, len(way) - 1):
+            yield [*members[:i], (role, way[: j + 1]), (role, way[j:]), *members[i + 1 :]]
+    for i, ((r, a), (s, b)) in enumerate(pairwise(members)):
+        if r == s and a[-1] == b[0]:
+            yield [*members[:i], (r, a + b[1:]), *members[i + 2 :]]
+
+
+_HALVES = [("outer", [(0, 0), (4, 0), (4, 4)]), ("outer", [(4, 4), (0, 4), (0, 0)])]
+# Each case is a name, the members, and the area they fill.
+_STRAYS = [
+    (
+        "ring with a spur",
+        [
+            ("outer", [(0, 0), (2, 0), (4, 0)]),
+            ("outer", [(4, 0), (4, 4)]),
+            ("outer", [(4, 4), (0, 4)]),
+            ("outer", [(0, 4), (0, 2), (0, 0)]),
+            ("outer", [(0, 0), (-2, -2)]),
+        ],
+        16,
+    ),
+    (
+        "subdivided spur",
+        [*_HALVES, ("outer", [(4, 4), (5, 5)]), ("outer", [(5, 5), (6, 5), (7, 7)])],
+        16,
+    ),
+    (
+        "several spurs, one inside",
+        [
+            *_HALVES,
+            ("outer", [(0, 0), (-1, 0)]),
+            ("outer", [(4, 0), (5, -1)]),
+            ("outer", [(4, 4), (4, 6)]),
+            ("outer", [(0, 4), (1, 3)]),
+        ],
+        16,
+    ),
+    (
+        "branched spur tree",
+        [
+            *_HALVES,
+            ("outer", [(4, 4), (6, 6)]),
+            ("outer", [(6, 6), (8, 6), (9, 7)]),
+            ("outer", [(6, 6), (6, 8)]),
+            ("outer", [(8, 6), (9, 5)]),
+        ],
+        16,
+    ),
+    (
+        "two rings joined by a stray path",
+        [
+            *_HALVES,
+            ("outer", [(4, 4), (6, 5), (8, 4)]),
+            ("outer", [(8, 0), (12, 0), (12, 4)]),
+            ("outer", [(12, 4), (8, 4), (8, 0)]),
+        ],
+        32,
+    ),
+    (
+        "open way holding a loop and a tail",
+        [("outer", [(-2, -2), (0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])],
+        16,
+    ),
+    (
+        "spur off a hole",
+        [
+            ("outer", _square(-2, 6)),
+            ("inner", [(0, 0), (4, 0), (4, 4)]),
+            ("inner", [(4, 4), (0, 4), (0, 0)]),
+            ("inner", [(4, 4), (5, 5)]),
+        ],
+        48,
+    ),
+]
+
+
+@pytest.mark.parametrize(("members", "area"), [c[1:] for c in _STRAYS], ids=[c[0] for c in _STRAYS])
+def test_edges_on_no_ring_drop_in_every_variant(members, area):
+    """A spur, a stray path, or a tail drops; the rings it touches stay, in every variant."""
+    first = None
+    for variant in _stitch_variants(members):
+        feature = _relation_to_feature(_relation(variant))
+        assert feature is not None
+        got = shape(feature["geometry"])
+        assert got.is_valid
+        assert got.area == area
+        first = got if first is None else first
+        assert got.equals(first)
+
+
+def test_doubled_spur_edge_drops_with_the_spur():
+    """A doubled edge lies on no bridge, but alone it bounds nothing."""
+    spur = [("outer", [(0, 0), (-2, -2), (-3, -2)]), ("outer", [(-3, -2), (-2, -2)])]
+    for variant in _stitch_variants([*_HALVES, *spur]):
+        feature = _relation_to_feature(_relation(variant))
+        assert feature is not None
+        assert shape(feature["geometry"]).area == 16
+
+
+def test_spur_given_twice_cancels_and_once_drops():
+    spur = ("outer", [(0, 0), (-2, -2)])
+    for members in ([*_HALVES, spur, spur], [*_HALVES, spur, spur, spur]):
+        feature = _relation_to_feature(_relation(members))
+        assert feature is not None
+        assert shape(feature["geometry"]).area == 16
+
+
+@pytest.mark.parametrize(
+    "way",
+    [
+        # A repeated vertex, a point that snaps onto its neighbor, and a spur that snaps away.
+        [(0, 0), (4, 0), (4, 0), (4, 4), (0, 4), (0, 0)],
+        [(0, 0), (4, 0), (4.00000001, 0), (4, 4), (0, 4), (0, 0)],
+        [(0.00000001, 0.00000001), (0, 0), (4, 0), (4, 4), (0, 4), (0, 0)],
+    ],
+)
+def test_repeated_and_snapped_points_add_no_edge(way):
+    for variant in _stitch_variants([("outer", way)]):
+        feature = _relation_to_feature(_relation(variant))
+        assert feature is not None
+        assert shape(feature["geometry"]).area == 16

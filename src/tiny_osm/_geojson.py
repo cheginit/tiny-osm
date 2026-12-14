@@ -336,14 +336,131 @@ def _loops(chain: _Ring) -> list[_Ring]:
     return [ring for ring in _split_at_repeats(chain) if _is_closed(ring)]
 
 
-def _assemble_rings(ways: list[_Ring]) -> list[_Ring]:
+def _pieces(ways: list[_Ring]) -> tuple[list[_Ring], set[_Point]]:
+    """*ways* cut at their junctions, and the junctions: vertices with other than two edge ends.
+
+    A point repeated in a row counts once.
+    """
+    ways = [way for way in ways if len(way) > 1]
+    ends = Counter(p for way in ways for p in (way[0], way[-1]))
+    if len(set().union(*ways)) == sum(map(len, ways)) - 2 * len(ways) + len(ends) and all(
+        way[0] != way[1] and way[-2] != way[-1] for way in ways
+    ):
+        # No point repeats but where ways end, so only ends can be junctions.
+        junction = {p for p, k in ends.items() if k != 2}
+        pieces = ways
+    else:
+        ways = [
+            w for way in ways if len(w := [way[0], *(q for p, q in pairwise(way) if q != p)]) > 1
+        ]
+        degree: Counter[_Point] = Counter()
+        for way in ways:
+            degree.update(way)
+            degree.update(way[1:-1])
+        junction = {p for p, d in degree.items() if d != 2}
+        pieces = []
+        for way in ways:
+            start = 0
+            for i in range(1, len(way) - 1) if not junction.isdisjoint(way[1:-1]) else ():
+                if way[i] in junction:
+                    pieces.append(way[start : i + 1])
+                    start = i
+            pieces.append(way[start:])
+    return pieces, junction
+
+
+def _paths(ways: list[_Ring]) -> tuple[list[_Ring], list[_Ring]]:
+    """The edges of *ways* as paths between junctions, and as cycles through none."""
+    pieces, junction = _pieces(ways)
+    # End 2 * i is the start of piece i and 2 * i + 1 its end; two meet at each other vertex.
+    meet: dict[_Point, list[int]] = defaultdict(list)
+    for i, piece in enumerate(pieces):
+        for e, p in ((2 * i, piece[0]), (2 * i + 1, piece[-1])):
+            if p not in junction:
+                meet[p].append(e)
+    used = [False] * len(pieces)
+
+    def follow(e: int, stop: Callable[[_Point], bool]) -> _Ring:
+        """The pieces joined from end *e* on, until *stop* holds at the tail."""
+        path: _Ring = []
+        while True:
+            used[e >> 1] = True
+            piece = pieces[e >> 1]
+            path += piece[len(path) > 0 :] if e % 2 == 0 else piece[-1 - (len(path) > 0) :: -1]
+            e ^= 1
+            if stop(path[-1]):
+                return path
+            a, b = meet[path[-1]]
+            e = b if a == e else a
+
+    paths = [
+        follow(e, junction.__contains__)
+        for e in range(2 * len(pieces))
+        if not used[e >> 1] and pieces[e >> 1][-(e % 2)] in junction
+    ]
+    cycles = [follow(2 * i, pieces[i][0].__eq__) for i in range(len(pieces)) if not used[i]]
+    return paths, cycles
+
+
+def _bridges(paths: list[_Ring]) -> set[int]:
+    """The *paths* that lie on no cycle, found by Tarjan's lowpoints without recursion.
+
+    Parallel paths each lie on the cycle they make together.
+    """
+    graph: dict[_Point, list[tuple[_Point, int]]] = defaultdict(list)
+    for k, path in enumerate(paths):
+        if path[0] != path[-1]:
+            graph[path[0]].append((path[-1], k))
+            graph[path[-1]].append((path[0], k))
+    order: dict[_Point, int] = {}
+    low: dict[_Point, int] = {}
+    # The tree edge into each vertex and the vertex it comes from; a root is its own parent.
+    tree: dict[_Point, tuple[int, _Point]] = {}
+    bridges: set[int] = set()
+    for root, ends in graph.items():
+        if root in order:
+            continue
+        order[root] = low[root] = len(order)
+        tree[root] = (-1, root)
+        stack = [(root, iter(ends))]
+        while stack:
+            u, around = stack[-1]
+            for w, k in around:
+                if w not in order:
+                    order[w] = low[w] = len(order)
+                    tree[w] = (k, u)
+                    stack.append((w, iter(graph[w])))
+                    break
+                if k != tree[u][0]:
+                    low[u] = min(low[u], order[w])
+            else:
+                stack.pop()
+                k, parent = tree[u]
+                low[parent] = min(low[parent], low[u])
+                if low[u] > order[parent]:
+                    bridges.add(k)
+    return bridges
+
+
+def _without_bridges(ways: list[_Ring], relation_id: int, role: str) -> list[_Ring]:
+    """*ways*, or when some of their edges lie on no cycle, the paths and cycles of the rest."""
+    paths, cycles = _paths(ways)
+    if not (bridges := _bridges(paths)):
+        return ways
+    logger.debug(f"relation {relation_id}: dropped {len(bridges)} {role} paths on no ring")
+    return [*(path for k, path in enumerate(paths) if k not in bridges), *cycles]
+
+
+def _assemble_rings(ways: list[_Ring], relation_id: int = 0, role: str = "outer") -> list[_Ring]:
     """Stitch a list of way coordinate sequences into closed rings.
 
-    Open ways are joined by shared endpoints, preferring a way that closes the chain,
-    then one at its tail, so rings that touch at a vertex stay apart.  A closed way or
-    chain that passes through a vertex twice is split there.  Fragments that cannot be
-    closed are logged and dropped.
+    Edges that lie on no cycle, such as a spur, are logged and dropped first.  Open ways
+    are joined by shared endpoints, preferring a way that closes the chain, then one at
+    its tail, so rings that touch at a vertex stay apart.  A closed way or chain that
+    passes through a vertex twice is split there.  Fragments that cannot be closed are
+    logged and dropped.
     """
+    ways = _without_bridges(ways, relation_id, role)
     closed: list[_Ring] = []
     remaining: list[_Ring] = []
     for way in ways:
@@ -370,7 +487,9 @@ def _assemble_rings(ways: list[_Ring]) -> list[_Ring]:
         if chain[0] == chain[-1]:
             closed += _loops(list(chain))
         else:
-            logger.debug(f"multipolygon fragment with {len(chain)} points could not close")
+            logger.debug(
+                f"relation {relation_id}: dropped a {role} fragment of {len(chain)} points"
+            )
     return closed
 
 
@@ -1436,8 +1555,8 @@ def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
     return (
-        _assemble_rings(_without_pairs(ways["outer"])),
-        _assemble_rings(_without_pairs(ways["inner"])),
+        _assemble_rings(_without_pairs(ways["outer"]), relation["id"], "outer"),
+        _assemble_rings(_without_pairs(ways["inner"]), relation["id"], "inner"),
     )
 
 
