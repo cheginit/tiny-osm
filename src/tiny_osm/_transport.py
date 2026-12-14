@@ -179,7 +179,7 @@ def _server(mirror: str) -> str:
     return f"{url.scheme}://{url.raw_host.decode('ascii')}:{url.port or ''}"
 
 
-def _send(mirror: str, method: str, url: str, **kwargs: Any) -> httpx2.Response:
+def _send(mirror: str, method: str, url: str | httpx2.URL, **kwargs: Any) -> httpx2.Response:
     """Send a request to *mirror* and read its answer, raising for an error status.
 
     The status is checked before the body is decoded, so a 429 whose body cannot be
@@ -209,10 +209,13 @@ def _overpass_pause(mirror: str, refused: set[str]) -> httpx2.HTTPError | None:
     unreachable the function returns immediately so the query is attempted
     regardless; a 403 or 406 there adds *mirror* to *refused*. Returns the error that refused it.
     """
-    path, mark, query = mirror.partition("?")
-    if not path.endswith("/interpreter"):
+    url = httpx2.URL(mirror)
+    path, mark, query = url.raw_path.partition(b"?")
+    if not path.endswith(b"/interpreter"):
         return None  # no known /status page for this URL
-    status_url = path.removesuffix("/interpreter") + "/status" + mark + query
+    status_url = url.copy_with(
+        raw_path=path.removesuffix(b"interpreter") + b"status" + mark + query
+    )
 
     for _ in range(_STATUS_POLL_MAX):
         try:

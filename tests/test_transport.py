@@ -117,6 +117,9 @@ def test_undecodable_429_from_status_starts_the_cooldown(monkeypatch):
             "https://h.example/api/status?key=/interpreter",
         ),
         ("https://h.example/api/other?key=/interpreter", None),
+        # A host named "interpreter" has no /interpreter path, so no status page.
+        ("https://interpreter?x=1", None),
+        ("https://interpreter", None),
     ],
 )
 def test_status_url_keeps_the_query(server, status):
