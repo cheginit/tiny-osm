@@ -249,6 +249,19 @@ def _cooldown_left(mirror: str) -> float:
     return _COOLDOWN_UNTIL.get(mirror, 0.0) - time.monotonic()
 
 
+def _wait_for_cooldown(mirror: str, pending: list[str]) -> bool:
+    """Wait out *mirror*'s 429 cooldown, or return ``False`` after deferring it to *pending*."""
+    wait = _cooldown_left(mirror)
+    if wait <= 0:
+        return True
+    if any(_cooldown_left(m) <= 0 for m in pending):
+        pending.append(mirror)  # its /status just answered 429; a free mirror goes first
+        return False
+    logger.info(f"{mirror!r} answered 429; waiting {wait:.0f}s before querying it…")
+    time.sleep(wait)
+    return True
+
+
 def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # noqa: C901
     """Send one query, rotating across mirrors and retrying on transient errors.
 
@@ -263,60 +276,58 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
     the servers time to recover.
     """
     last_exc: Exception | None = None
-    refused: set[str] = set()  # answered 403 or 406: a ban that a later round will not lift
-    for round_idx in range(_REQUEST_ROUNDS):
-        # Mirrors cooling down after a 429 go last, soonest-available first; the rest keep
-        # the caller's order.
-        usable = [m for m in servers if m not in refused]
-        pending = sorted(usable, key=lambda m: max(_cooldown_left(m), 0.0))
-        polled: set[str] = set()
-        while pending:
-            mirror = pending.pop(0)
-            # On retry rounds, check /status first: by now the rate-limit
-            # window has likely reset and /status reflects real availability.
-            # On the first round we skip the check - /status only tracks
-            # rate-limit slots, not general server load, so it can say
-            # "proceed" while the server is still too busy to respond (504).
-            if round_idx > 0 and mirror not in polled:
-                polled.add(mirror)
-                last_exc = _overpass_pause(mirror, refused) or last_exc
-            if mirror in refused:
-                continue  # its /status answered 403 or 406
-            wait = _cooldown_left(mirror)
-            if wait > 0 and any(_cooldown_left(m) <= 0 for m in pending):
-                pending.append(mirror)  # its /status just answered 429; a free mirror goes first
-                continue
-            if wait > 0:
-                logger.info(f"{mirror!r} answered 429; waiting {wait:.0f}s before querying it…")
-                time.sleep(wait)
-            try:
-                resp = _client(mirror).post(mirror, data={"data": query})
-                resp.raise_for_status()
-            except httpx2.HTTPStatusError as exc:
-                last_exc = exc
-                if not _is_retryable(exc):
-                    raise
-                _note_failure(mirror, exc, refused)
-                logger.info(f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…")
-            except httpx2.RequestError as exc:  # transport, decoding, or redirect-loop error
-                last_exc = exc
-                logger.debug(f"Request error on {mirror!r}: {exc}; trying next mirror…")
-                time.sleep(_TRANSPORT_BACKOFF)
-            else:
-                data, detail = _read_answer(resp)
-                if detail is None:
-                    # last_exc's traceback holds this frame, and with it every answer
-                    # read so far, until the garbage collector finds the cycle.
-                    last_exc = None
-                    return data
-                last_exc = RuntimeError(detail)
-                logger.warning(f"Error answer from {mirror!r}: {detail}; trying next mirror…")
-        # All mirrors failed this round - sleep before the next round, unless all refused.
-        if round_idx < _REQUEST_ROUNDS - 1 and not refused.issuperset(servers):
-            logger.info(
-                f"All mirrors failed round {round_idx + 1}; "
-                f"waiting {_BUSY_BACKOFF:.0f}s before next round…"
-            )
-            time.sleep(_BUSY_BACKOFF)
-    assert last_exc is not None  # noqa: S101 - loop always sets it on failure
-    raise last_exc
+    try:
+        refused: set[str] = set()  # answered 403 or 406: a ban that a later round will not lift
+        for round_idx in range(_REQUEST_ROUNDS):
+            # Mirrors cooling down after a 429 go last, soonest-available first; the rest keep
+            # the caller's order.
+            usable = [m for m in servers if m not in refused]
+            pending = sorted(usable, key=lambda m: max(_cooldown_left(m), 0.0))
+            polled: set[str] = set()
+            while pending:
+                mirror = pending.pop(0)
+                # On retry rounds, check /status first: by now the rate-limit
+                # window has likely reset and /status reflects real availability.
+                # On the first round we skip the check - /status only tracks
+                # rate-limit slots, not general server load, so it can say
+                # "proceed" while the server is still too busy to respond (504).
+                if round_idx > 0 and mirror not in polled:
+                    polled.add(mirror)
+                    last_exc = _overpass_pause(mirror, refused) or last_exc
+                if mirror in refused:
+                    continue  # its /status answered 403 or 406
+                if not _wait_for_cooldown(mirror, pending):
+                    continue
+                try:
+                    resp = _client(mirror).post(mirror, data={"data": query})
+                    resp.raise_for_status()
+                except httpx2.HTTPStatusError as exc:
+                    last_exc = exc
+                    if not _is_retryable(exc):
+                        raise
+                    _note_failure(mirror, exc, refused)
+                    logger.info(
+                        f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…"
+                    )
+                except httpx2.RequestError as exc:  # transport, decoding, or redirect-loop error
+                    last_exc = exc
+                    logger.debug(f"Request error on {mirror!r}: {exc}; trying next mirror…")
+                    time.sleep(_TRANSPORT_BACKOFF)
+                else:
+                    data, detail = _read_answer(resp)
+                    if detail is None:
+                        return data
+                    last_exc = RuntimeError(detail)
+                    logger.warning(f"Error answer from {mirror!r}: {detail}; trying next mirror…")
+            # All mirrors failed this round - sleep before the next round, unless all refused.
+            if round_idx < _REQUEST_ROUNDS - 1 and not refused.issuperset(servers):
+                logger.info(
+                    f"All mirrors failed round {round_idx + 1}; "
+                    f"waiting {_BUSY_BACKOFF:.0f}s before next round…"
+                )
+                time.sleep(_BUSY_BACKOFF)
+        assert last_exc is not None  # noqa: S101 - loop always sets it on failure
+        raise last_exc
+    finally:
+        # A stored error's traceback holds this frame and the caller's above it.
+        last_exc = None

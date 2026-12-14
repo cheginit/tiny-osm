@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import types
 import typing
 from unittest.mock import patch
 from urllib.parse import parse_qs
@@ -276,6 +278,41 @@ class TestFetchAcrossTiles:
             ),
         ):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[_MIRROR])
+
+
+@pytest.mark.parametrize("status", [400, 504])
+def test_failed_fetch_leaves_no_frame_behind(status):
+    # A frame kept alive by a traceback cycle would hold the features merged so far.
+    from tiny_osm._transport import fetch_one_query
+
+    nodes = [
+        {"type": "node", "id": i, "lat": 31.0, "lon": -97.0, "tags": {"a": "b"}} for i in range(50)
+    ]
+
+    def handler(req: httpx2.Request) -> httpx2.Response:
+        if "second" in parse_qs(req.content.decode())["data"][0]:
+            return httpx2.Response(status)
+        return httpx2.Response(200, json={"elements": nodes})
+
+    clients = {_MIRROR: httpx2.Client(transport=httpx2.MockTransport(handler))}
+    gc.collect()
+    gc.disable()
+    try:
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", clients),
+            patch("tiny_osm._transport.time.sleep"),
+            pytest.raises(tiny_osm.OverpassError),
+        ):
+            tiny_osm.fetch(
+                -97.01, 30.99, -96.99, 31.01, ['["first"]', '["second"]'], servers=[_MIRROR]
+            )
+        codes = {fetch_one_query.__code__, tiny_osm.fetch.__code__}
+        frames = [
+            o for o in gc.get_objects() if isinstance(o, types.FrameType) and o.f_code in codes
+        ]
+    finally:
+        gc.enable()
+    assert frames == []
 
 
 @pytest.mark.parametrize("name", ["fetch", "configure_logger"])
