@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import sys
 import time
 from itertools import pairwise, permutations
@@ -10,8 +11,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tiny_osm._geojson import (
+    _area2,
     _assemble_rings,
     _Chains,
+    _enclosing,
+    _EvenOdd,
     _is_area,
     _is_closed,
     _node_to_feature,
@@ -1236,6 +1240,76 @@ def test_shells_whose_boxes_all_overlap_assemble_in_linear_time(shells, n, parts
         return elapsed
 
     _grows_linearly(run, n)
+
+
+def test_holes_of_shells_whose_boxes_all_overlap_place_in_linear_time():
+    """800 triangles that share a vertex, each around a hole, stay linear."""
+
+    def run(n: int) -> float:
+        shells = [[(0, 0), (10, 20 * i), (10, 20 * i + 10), (0, 0)] for i in range(n)]
+        holes = [
+            [(5, 10 * i + 1), (6, 12 * i + 1), (6, 12 * i + 3), (5, 10 * i + 1)] for i in range(n)
+        ]
+        scaled = [[(x / 1e4, y / 1e4) for x, y in r] for r in [*shells, *holes]]
+        polygons, elapsed = _timed(scaled[:n], scaled[n:])
+        assert [len(p) for p in polygons] == [2] * n
+        return elapsed
+
+    _grows_linearly(run, 800)
+
+
+def _nested(rng: random.Random, corner: tuple[int, int], size: int, depth: int, out: list) -> None:
+    """Append a square or diamond and, in a grid of cells inside it, more of them."""
+    (x, y), h = corner, size // 2
+    if rng.random() < 0.6:
+        ring = [(x, y), (x + size, y), (x + size, y + size), (x, y + size)]
+    else:
+        ring = [(x + h, y), (x + size, y + h), (x + h, y + size), (x, y + h)]
+    out.append((rng.choice(["outer", "inner"]) if depth else "outer", [*ring, ring[0]]))
+    k = rng.choice([1, 2, 2, 3])
+    cell = size // k
+    margin = rng.choice([0, 0, 1, cell // 8])  # no margin makes the rings touch
+    if depth < 4 and cell - 2 * margin >= 4:
+        for i in range(k):
+            for j in range(k):
+                if rng.random() < 0.7:
+                    corner = (x + i * cell + margin, y + j * cell + margin)
+                    _nested(rng, corner, cell - 2 * margin, depth + 1, out)
+
+
+def test_enclosing_shells_match_the_smallest_shell_around_each_ring():
+    """The sweep's enclosing shell matches the smallest one around each ring's first edge."""
+    rng = random.Random(3)
+    rings_seen = 0
+    for _ in range(300):
+        members: list = []
+        for _ in range(rng.randint(1, 3)):
+            size = rng.choice([16, 32, 64, 81])
+            _nested(rng, (rng.randrange(64), rng.randrange(64)), size, 0, members)
+        if rng.random() < 0.3:  # triangles that share a vertex, with holes, some touching it
+            for i in range(rng.randint(2, 12)):
+                members.append(("outer", [(0, 0), (10, 20 * i), (10, 20 * i + 10), (0, 0)]))
+                hole = [(5, 10 * i + 1), (6, 12 * i + 1), (6, 12 * i + 3), (5, 10 * i + 1)]
+                members.append(
+                    ("inner", hole if i % 2 else [(0, 0), (8, 16 * i + 4), (8, 16 * i + 5), (0, 0)])
+                )
+        rng.shuffle(members)
+        outers = [r for role, r in members if role == "outer"]
+        inners = [r for role, r in members if role == "inner"]
+        polygons = _EvenOdd(outers, inners, 1).polygons()
+        shells = [p[0] for p in polygons]
+        holes = [h for p in polygons for h in p[1:]]
+        around = _enclosing([*shells, *holes], len(shells))
+        assert around is not None
+        chains = [_Chains(s) for s in shells]
+        for ring, got in zip([*shells, *holes], around, strict=True):
+            point = (ring[0][0] + ring[1][0], ring[0][1] + ring[1][1])
+            holders = [
+                s for s, c in enumerate(chains) if shells[s] is not ring and c.contains(point, 2)
+            ]
+            assert got == min(holders, key=lambda s: abs(_area2(shells[s])), default=None)
+        rings_seen += len(shells) + len(holes)
+    assert rings_seen > 5000
 
 
 def test_blocks_match_a_sorted_list_through_splits_and_merges(monkeypatch):
