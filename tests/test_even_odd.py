@@ -1,22 +1,33 @@
 """Multipolygon assembly checked against a shapely reference of the even-odd rule.
 
-shapely is a test-only dependency: ``tiny_osm`` never imports it (D-03, D-10).
+Both sides see the rings on the 1e-7 degree grid, and the reference works in its integer
+units, where shapely's predicates are exact too.  shapely is a test-only dependency:
+``tiny_osm`` never imports it (D-03, D-10).
 """
 
 from __future__ import annotations
 
 import math
 import random
-from itertools import islice, pairwise, permutations
-from typing import Any
+from itertools import islice, pairwise, permutations, product
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import shapely
-from shapely.geometry import LinearRing, MultiPolygon, Point, Polygon, shape
+from shapely.geometry import LinearRing, LineString, MultiPolygon, Point, Polygon, shape
 
-from tiny_osm._geojson import _assemble_rings, _coords_from_geometry, _relation_to_feature
+from tiny_osm._geojson import (
+    _assemble_rings,
+    _coords_from_geometry,
+    _grid_way,
+    _relation_to_feature,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _Coords = list[tuple[float, float]]
+_UNITS = 1e14  # grid units squared in a square degree
 
 
 def _relation(members: list[tuple[str, _Coords]]) -> dict[str, Any]:
@@ -41,38 +52,34 @@ def _relation(members: list[tuple[str, _Coords]]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _area(ring: list[tuple[int, int]]) -> Any:
+    """The area a ring bounds, without the edges that a spike or fold leaves over."""
+    parts = shapely.get_parts(shapely.make_valid(Polygon(ring)))
+    return shapely.union_all([p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")])
+
+
 def _rings_by_role(
     relation: dict[str, Any],
-) -> tuple[list[Polygon], list[tuple[Polygon, list[list[float]]]]]:
-    """The outer areas, and the inner areas with their rings."""
-    ways: dict[str, list[list[list[float]]]] = {"outer": [], "inner": []}
+) -> tuple[list[Polygon], list[tuple[Polygon, list[tuple[int, int]]]]]:
+    """The outer areas, and the inner areas with their rings, in grid units."""
+    ways: dict[str, list[list[tuple[int, int]]]] = {"outer": [], "inner": []}
     for member in relation["members"]:
-        ways[member["role"] or "outer"].append(_coords_from_geometry(member["geometry"]))
+        way = _grid_way(_coords_from_geometry(member["geometry"]))
+        ways[member["role"] or "outer"].append(way)
     rings = {role: _assemble_rings(role_ways) for role, role_ways in ways.items()}
-    outers = [shapely.make_valid(Polygon(r)) for r in rings["outer"]]
-    inners = [(shapely.make_valid(Polygon(r)), r) for r in rings["inner"]]
+    outers = [_area(r) for r in rings["outer"]]
+    inners = [(_area(r), r) for r in rings["inner"]]
     return [p for p in outers if not p.is_empty], [(p, r) for p, r in inners if not p.is_empty]
 
 
-def _holders(inners: list[list[list[float]]], outers: list[Polygon]) -> list[list[int]]:
-    """For each inner ring, the outers that none of its vertices lies strictly outside.
-
-    A vertex within the rounding distance of an outer's boundary counts as on it.  That
-    distance scales with the vertex's coordinates plus the outer's extent, so it stays
-    positive at the origin.
-    """
+def _holders(inners: list[list[tuple[int, int]]], outers: list[Polygon]) -> list[list[int]]:
+    """For each inner ring, the outers that none of its vertices lies strictly outside."""
     tree = shapely.STRtree(outers)
-    scales = [max(map(abs, outer.bounds)) for outer in outers]
     return [
         [
             int(j)
             for j in tree.query(LinearRing(ring), predicate="intersects")
-            if all(
-                outers[int(j)].covers(Point(x, y))
-                or outers[int(j)].boundary.distance(Point(x, y))
-                <= (abs(x) + abs(y) + scales[int(j)]) * 2**-48
-                for x, y in ring
-            )
+            if all(outers[int(j)].covers(Point(x, y)) for x, y in ring)
         ]
         for ring in inners
     ]
@@ -113,30 +120,48 @@ def _reference(relation: dict[str, Any]) -> Any:
         q
         for part in shapely.get_parts(fill)
         for q in shapely.get_parts(part)
-        if q.geom_type == "Polygon" and q.area > 0
+        if q.geom_type == "Polygon" and not q.is_empty
     ]
     return MultiPolygon(parts) if parts else None
 
 
-def _check(relation: dict[str, Any], expected: Any) -> None:
+def _grid_shape(geometry: dict[str, Any]) -> Any:
+    """A GeoJSON geometry in grid units, where its coordinates are integers."""
+    return shapely.transform(shape(geometry), lambda c: (c * 1e7).round())
+
+
+def _snap_slack(relation: dict[str, Any]) -> float:
+    """Twice the length of the rings when edges properly cross, and 0 otherwise.
+
+    Rounding crossings to the grid moves each edge less than a unit, and the fill by less.
+    """
+    ways: dict[str, list[list[tuple[int, int]]]] = {"outer": [], "inner": []}
+    for member in relation["members"]:
+        ways[member["role"]].append(_grid_way(_coords_from_geometry(member["geometry"])))
+    rings = [ring for role_ways in ways.values() for ring in _assemble_rings(role_ways)]
+    vertices = {p for ring in rings for p in ring}
+    lines = [LineString(ring) for ring in rings]
+    noded = shapely.get_coordinates(shapely.union_all(lines)).tolist()
+    return 0.0 if all(tuple(c) in vertices for c in noded) else 2 * sum(r.length for r in lines)
+
+
+def _check(relation: dict[str, Any], expected: Any) -> Any:
+    """Check the fill against *expected*, in grid units, and return it."""
     feature = _relation_to_feature(relation)
-    if expected is None:
-        assert feature is None
-        return
-    assert feature is not None
-    geometry = feature["geometry"]
-    polygons = (
-        [geometry["coordinates"]] if geometry["type"] == "Polygon" else geometry["coordinates"]
-    )
+    got = Polygon() if feature is None else _grid_shape(feature["geometry"])
     # RFC 7946: shells counterclockwise, holes clockwise.
     assert all(
-        LinearRing(ring).is_ccw == (i == 0)
-        for polygon in polygons
-        for i, ring in enumerate(polygon)
+        p.exterior.is_ccw and not any(r.is_ccw for r in p.interiors)
+        for p in shapely.get_parts(got)
+        if not p.is_empty
     )
-    got = shape(geometry)
     assert got.is_valid, shapely.is_valid_reason(got)
-    assert got.symmetric_difference(expected).area <= 1e-9 * expected.area
+    want = Polygon() if expected is None else expected
+    slack = _snap_slack(relation)
+    assert got.symmetric_difference(want).area <= 1e-9 * want.area + slack
+    # Rounding can collapse a fill thinner than a grid unit.
+    assert slack or (feature is None) == (expected is None)
+    return got
 
 
 # ---------------------------------------------------------------------------
@@ -231,7 +256,7 @@ def test_reproducer_in_every_member_order(outers, inners, area):
         relation = _relation(list(order))
         expected = _reference(relation)
         assert expected is not None
-        assert expected.area == pytest.approx(area)
+        assert expected.area == pytest.approx(area * _UNITS)
         _check(relation, expected)
 
 
@@ -348,33 +373,46 @@ def test_random_relations_match_the_reference(seed):
 
 @pytest.mark.parametrize("seed", range(3))
 def test_hole_inscribed_in_its_shell_splits_it_at_each_contact(seed):
-    """A hole whose vertices are computed points on its shell's edges splits it into pieces.
+    """A hole whose vertices lie on its shell's edges splits it into pieces.
 
-    The reference is exact: shapely's own difference drops slivers along these edges.
+    The shell's grid coordinates are multiples of 10, so a tenth of each edge is a grid
+    point.  The reference is exact: shapely's own difference drops slivers along the edges.
     """
     rng = random.Random(seed)
-    for _ in range(100):
+    tested = 0
+    while tested < 100:
         n, r = rng.randint(3, 12), rng.choice([1e-4, 1e-2, 1.0])
         cx, cy = rng.uniform(-170, 170), rng.uniform(-80, 80)
         angles = sorted(rng.uniform(0, 2 * math.pi) for _ in range(n))
-        shell = _close([(cx + r * math.cos(a), cy + r * math.sin(a)) for a in angles])
+        shell = [
+            (10 * round((cx + r * math.cos(a)) * 1e6), 10 * round((cy + r * math.sin(a)) * 1e6))
+            for a in angles
+        ]
+        shell = [*shell, *shell[:2]]
+        if any(
+            (b[0] - a[0]) * (c[1] - b[1]) <= (b[1] - a[1]) * (c[0] - b[0])
+            for a, b, c in zip(shell, shell[1:], shell[2:], strict=False)
+        ):
+            continue  # rounding left the shell not strictly convex
+        shell = shell[:-1]
+        tested += 1
         picks = sorted(rng.sample(range(n), rng.randint(3, n)))
         hole = []
         for e in picks:
             (ax, ay), (bx, by) = shell[e], shell[e + 1]
-            t = rng.choice([0.5, rng.uniform(0.1, 0.9)])
-            hole.append((ax + t * (bx - ax), ay + t * (by - ay)))
+            t = rng.choice([5, rng.randint(1, 9)])
+            hole.append((ax + (bx - ax) // 10 * t, ay + (by - ay) // 10 * t))
         hole = _close(hole[::-1] if rng.random() < 0.5 else hole)
-        feature = _relation_to_feature(_relation([("outer", shell), ("inner", hole)]))
+        degrees = [[(x / 1e7, y / 1e7) for x, y in ring] for ring in (shell, hole)]
+        feature = _relation_to_feature(_relation([("outer", degrees[0]), ("inner", degrees[1])]))
         assert feature is not None
         geometry = feature["geometry"]
         assert geometry["type"] == "MultiPolygon"
         assert len(geometry["coordinates"]) == len(picks)
-        assert all(len(p) == 1 and LinearRing(p[0]).is_ccw for p in geometry["coordinates"])
-        got = shape(geometry)
+        got = _grid_shape(geometry)
+        assert all(p.exterior.is_ccw and not p.interiors for p in got.geoms)
         assert got.is_valid, shapely.is_valid_reason(got)
-        expected = Polygon(shell).area - Polygon(hole).area
-        assert got.area == pytest.approx(expected, rel=1e-9)
+        assert got.area == Polygon(shell).area - Polygon(hole).area
 
 
 _NOTCHED = _close([(0, 0), (4, 0), (4, 6), (2.5, 6), (2.5, 2), (1.5, 2), (1.5, 6), (0, 6)])
@@ -414,82 +452,152 @@ def test_edges_on_one_line_cross_another_edge_at_one_point_in_a_sweep():
         assert got.area == pytest.approx(expected.area, abs=1e-9)
 
 
-def test_thin_triangle_at_osm_precision_keeps_its_area():
-    triangle = _close([(100, 40), (100.025, 40.0249999), (100.0250001, 40.025)])
-    feature = _relation_to_feature(_relation([("outer", triangle)]))
-    assert feature is not None
-    assert shape(feature["geometry"]).area == pytest.approx(Polygon(triangle).area, rel=1e-6)
+def _variants(members: list[tuple[str, _Coords]]) -> Iterator[list[tuple[str, _Coords]]]:
+    """*members* in every order, each ring from every start vertex in both directions."""
+
+    def turns(ring: _Coords) -> list[_Coords]:
+        starts = [_close(ring[i:-1] + ring[:i]) for i in range(len(ring) - 1)]
+        return starts + [r[::-1] for r in starts]
+
+    for order in permutations(members):
+        roles = [role for role, _ in order]
+        for rings in product(*(turns(ring) for _, ring in order)):
+            yield list(zip(roles, rings, strict=True))
+
+
+_LOBES = _close([(0, 0), (10, 1), (10, 4), (3, 0.3), (0, -3)])
+_THIN = _close([(0, 0), (-15, -14.9999999), (-15.0000001, -15)])
+_SPIKE = _close([(11.2, 9.1), (41.1, 38.9999999), (42, 38), (43, 40), (41.1000001, 39)])
+_KNIFE_EDGES = [
+    # (name, outers, inners, area in square degrees, polygons)
+    (
+        "thin triangle at OSM precision",
+        [_close([(100, 40), (100.025, 40.0249999), (100.0250001, 40.025)])],
+        [],
+        5e-15,
+        1,
+    ),
+    (
+        "nearly parallel edges",
+        [
+            _close(
+                [
+                    (-35.7090207, -17.1427604),
+                    (43.501218, 62.0674782),
+                    (43.5012181, 62.0674783),
+                    (-35.7090206, -17.1427603),
+                ]
+            )
+        ],
+        [],
+        1e-14,
+        1,
+    ),
+    (
+        "nearly parallel edges whose lines meet outside",
+        [_close([(-7, -14), (4, -3.0000001), (4.0000001, -3), (-6.9999999, -13.9999999)])],
+        [],
+        1e-14,
+        1,
+    ),
+    ("vertex on its own ring's edge", [_LOBES], [], 15, 2),
+    (
+        "vertex on its own edge and a second shell",
+        [_LOBES, _close([(3, 0.3), (0, 2), (0, 1)])],
+        [],
+        16.5,
+        3,
+    ),
+    ("thin triangle touching a square", [_THIN, _square(0, 1)], [], 1 + 5e-15, 2),
+    (
+        "edges at nearly one angle at a shared vertex",
+        [_box(10.2, 8.1, 11.2, 9.1), _SPIKE],
+        [],
+        2.399999995,
+        2,
+    ),
+    (
+        "decimal vertex on a steep edge",
+        [_close([(0, 0), (1, 9), (1, 13), (0.9, 8.1), (0, 4)])],
+        [],
+        2,
+        2,
+    ),
+    (
+        "self-touching shell and a shell at its contact",
+        [
+            _close([(0, 0), (10, 1), (10, 4), (4, 0.4), (0, -1)]),
+            _close([(4, 0.4), (0, -3), (0, -2)]),
+        ],
+        [],
+        13,
+        3,
+    ),
+    (
+        "inner vertex on the outer at the origin",
+        [_close([(-0.1, -0.3), (0.4, 1.2), (0.4, -1.5)])],
+        [_close([(0, 0), (0.08, -0.2), (0.04, -0.4)])],
+        0.663,
+        1,
+    ),
+]
 
 
 @pytest.mark.parametrize(
-    "ring",
+    ("outers", "inners", "area", "parts"),
+    [c[1:] for c in _KNIFE_EDGES],
+    ids=[c[0] for c in _KNIFE_EDGES],
+)
+def test_knife_edge_in_every_order_start_and_direction(outers, inners, area, parts):
+    """Thin rings far from the origin, where only integer sums give their exact area."""
+    members = [("outer", r) for r in outers] + [("inner", r) for r in inners]
+    for variant in _variants(members):
+        relation = _relation(variant)
+        polygons = shapely.get_parts(_check(relation, _reference(relation)))
+        assert len(polygons) == parts
+        twice = 0
+        for polygon in polygons:
+            for i, ring in enumerate([polygon.exterior, *polygon.interiors]):
+                pts = [(int(x), int(y)) for x, y in ring.coords]
+                cross = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in pairwise(pts))
+                twice += abs(cross) if i == 0 else -abs(cross)
+        assert twice / 2 / _UNITS == pytest.approx(area, rel=1e-9)
+
+
+def test_ways_that_stitch_more_than_one_way_match_the_reference_in_every_order():
+    """Member order picks how open ways pair into rings, and so which inners are held (D-03)."""
+    outers = [
+        _close([(0, 0), (5, 5), (10, 0), (5, 2)]),
+        _close([(0, 0), (5, -5), (10, 0), (5, -2)]),
+    ]
+    areas = set()
+    for inners in permutations([[(0, 0), (5, y), (10, 0)] for y in (4, 3, -3, -4)]):
+        relation = _relation([("outer", r) for r in outers] + [("inner", w) for w in inners])
+        areas.add(round(_check(relation, _reference(relation)).area / _UNITS, 9))
+    assert areas == {20, 30}
+    halves = [[(0, 0), (4, 0), (4, 4)], [(0, 0), (0, 4), (4, 4)]] * 2
+    for order in permutations(halves):
+        relation = _relation([("outer", w) for w in order] + [("inner", _square(1, 3))])
+        _check(relation, _reference(relation))
+
+
+@pytest.mark.parametrize(
+    "outers",
     [
         [
-            (-35.7090207, -17.1427604),
-            (43.501218, 62.0674782),
-            (43.5012181, 62.0674783),
-            (-35.7090206, -17.1427603),
+            _close([(0, i / 1e4), (1, 1 + i / 1e4), (1, 1 + (i + 0.5) / 1e4), (0, (i + 0.5) / 1e4)])
+            for i in range(20)
         ],
-        [(-7, -14), (4, -3.0000001), (4.0000001, -3), (-6.9999999, -13.9999999)],
+        [_close([(0, 0), (1, i / 16), (1, (i + 0.5) / 16)]) for i in range(16)],
+        [_square(0, 1)] * 7,
     ],
-    ids=["parallel", "lines meet outside"],
+    ids=["diagonal strips", "triangles sharing a vertex", "identical squares"],
 )
-def test_nearly_parallel_edges_that_never_cross_stay_whole(ring):
-    feature = _relation_to_feature(_relation([("outer", _close(ring))]))
-    assert feature is not None
-    got = shape(feature["geometry"])
-    assert got.is_valid, shapely.is_valid_reason(got)
-    assert got.area == pytest.approx(Polygon(ring).area, rel=1e-6)
-
-
-_LOBES = [(0, 0), (10, 1), (10, 4), (3, 0.3), (0, -3), (0, 0)]
-
-
-@pytest.mark.parametrize("flip", [(False, False), (False, True), (True, False), (True, True)])
-def test_shell_that_touches_itself_once_noded_keeps_both_lobes(flip):
-    """A second shell puts the first one's vertex (3, 0.3) on its first edge, within ulps."""
-    other = _close([(3, 0.3), (0, 2), (0, 1)])
-    rings = [r[::-1] if f else r for r, f in zip((_LOBES, other), flip, strict=True)]
-    relation = _relation([("outer", r) for r in rings])
-    _check(relation, _reference(relation))
-    assert _reference(relation).area == pytest.approx(16.5)
-
-
-@pytest.mark.parametrize("reverse", [False, True])
-def test_thin_triangle_touching_a_shell_keeps_its_area(reverse):
-    """The triangle's edges at (0, 0) share a float angle; its signed area rounds to zero."""
-    triangle = _close([(0, 0), (-15, -14.9999999), (-15.0000001, -15)])
-    relation = _relation(
-        [("outer", triangle[::-1] if reverse else triangle), ("outer", _square(0, 1))]
-    )
-    feature = _relation_to_feature(relation)
-    assert feature is not None
-    got = shape(feature["geometry"])
-    assert got.is_valid, shapely.is_valid_reason(got)
-    assert got.geom_type == "MultiPolygon"
-    assert sorted(p.area for p in got.geoms) == pytest.approx([Polygon(triangle).area, 1])
-
-
-@pytest.mark.parametrize("reverse", [False, True])
-def test_inner_vertex_on_the_outer_at_the_origin_is_held(reverse):
-    outer = _close([(-0.1, -0.3), (0.4, 1.2), (0.4, -1.5)])
-    inner = _close([(0, 0), (0.08, -0.2), (0.04, -0.4)])
-    relation = _relation([("outer", outer[::-1] if reverse else outer), ("inner", inner)])
+def test_outers_with_overlapping_boxes_match_the_reference(outers):
+    relation = _relation([("outer", r) for r in outers])
     _check(relation, _reference(relation))
 
 
-@pytest.mark.parametrize("reverse", [False, True])
-def test_vertex_within_ulps_of_its_own_ring_splits_it(reverse):
-    """(3, 0.3) lies just off the first edge, which the edge into it crosses within ulps."""
-    relation = _relation([("outer", _LOBES[::-1] if reverse else _LOBES)])
-    _check(relation, _reference(relation))
-
-
-@pytest.mark.xfail(
-    reason="edges on one decimal line lie on two binary lines and put two points on the "
-    "edge they cross (D-03 limits)",
-    strict=True,
-)
 def test_edges_on_one_decimal_line_cross_another_edge_at_one_point():
     def shear(ring: _Coords) -> _Coords:
         return [(round(x + 0.1 * y, 7), y) for x, y in ring]
