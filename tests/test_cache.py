@@ -68,6 +68,36 @@ def test_cache_key_includes_the_servers_but_not_their_order(tmp_path):
     assert len(list(tmp_path.iterdir())) == 3
 
 
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "https://user@overpass-api.de/api/interpreter",
+        "https://user:secret@overpass-api.de/api/interpreter",
+        "https://overpass-api.de/%61pi/interpreter",
+        "https://overpass-api.de/api/interpreter#top",
+    ],
+)
+def test_spellings_of_one_server_share_a_cache_entry(spelling):
+    q = '[out:json];way["highway"];out geom;'
+    assert _cache.key([spelling], q) == _cache.key([_MIRROR], q)
+
+
+def test_other_escapes_keep_distinct_cache_entries():
+    q = "q"
+    assert _cache.key(["https://osm.example/a%2fb/interpreter"], q) == _cache.key(
+        ["https://osm.example/a%2Fb/interpreter"], q
+    )
+    assert _cache.key(["https://osm.example/a%2Fb/interpreter"], q) != _cache.key(
+        ["https://osm.example/a/b/interpreter"], q
+    )
+
+
+def test_cache_key_of_a_plain_server_list_is_unchanged():
+    # Entries written by earlier releases must still be found.
+    servers = ["https://overpass.private.coffee/api/interpreter", _MIRROR]
+    assert _cache.key(servers, "q") == "\n".join([*sorted(servers), "", "q"])
+
+
 def test_env_variable_sets_cache_dir(posts, tmp_path, monkeypatch):
     monkeypatch.setenv("TINY_OSM_CACHE_DIR", str(tmp_path))
     _fetch()
