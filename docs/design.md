@@ -74,8 +74,8 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 ### D-03: GeoJSON out, no geometry library
 
 - **Status:** accepted; relations filled by the even-odd rule on the integer grid, with
-    outer and inner rings taken by block, and rings stitched from the edge graph alone,
-    since 2026-12-14.
+    outer and inner rings taken by block, and rings stitched from each role's noded
+    edges of odd count alone, since 2026-12-14.
 - **Decision:** `fetch()` returns a GeoJSON `FeatureCollection` dict built from the
     Overpass `out geom` answer: rings are stitched from member ways, wound per RFC 7946
     (shells counterclockwise, holes clockwise), and the OSM polygon-features rules
@@ -86,24 +86,31 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     outer cover: inside an odd number of the rings of one block of outer rings. Rings
     fall in one block when a cycle of their edges runs through both, so rings that touch
     at one vertex stay apart. The inner rings of a block count together, and only when
-    each of their vertices lies on an outer ring or in the outer cover; else they are
+    each of their vertices lies on an outer way or in the outer cover; else they are
     dropped together. So shared shell and hole edges cancel, holes that share edges
     merge, a gap that holes enclose becomes an island, a hole inside a hole is an
     island, duplicate rings cancel, holes that fill a shell remove it, and a hole that
     touches its shell at points splits the shell. An outer ring inside another outer
     ring becomes a hole in it, as GDAL and osmium read it. The output is OGC-valid:
     rings that meet at a point stay separate rings, and no ring touches itself.
-- **Stitching:** each role's member ways form a graph of grid points, after a way given
-    twice cancels. Every edge that lies on no cycle, a bridge, is logged and dropped: a
-    spur, a branched tree of spurs, a stray path between rings, or the tail of a way
-    that holds a loop. A cycle through no junction, a vertex with other than two edge
-    ends, is a ring. The paths between junctions are walked from the lowest junction,
-    each walk leaving on the unused path first counterclockwise from the angle -pi and
-    taking at each junction the unused path that turns furthest right; a walk that
-    passes a vertex twice splits there, so rings that touch at a vertex stay apart. Each
-    ring runs counterclockwise from its lowest vertex, and the rings come sorted. So the
-    rings do not depend on member order, on way direction, or on how members split a
-    ring.
+- **Stitching:** each role's member ways are noded first: an edge splits at every vertex
+    of the role's ways that lies inside it. Each noded edge is kept once when an odd
+    number of ways hold it and dropped when an even number do, as the fill would cancel
+    it, so overlapping and doubled paths leave the edge set the fill sees. These edges
+    form a graph of grid points. Every edge that lies on no cycle, a bridge, is logged
+    and dropped: a spur, a branched tree of spurs, a stray path between rings, or the
+    tail of a way that holds a loop. A cycle through no junction, a vertex with other
+    than two edge ends, is a ring. The paths between junctions are walked from the
+    lowest junction, each walk leaving on the unused path first counterclockwise from
+    the angle -pi and taking at each junction the unused path nearest clockwise of the
+    one it arrived on, the sharpest left turn from the direction of travel; a walk that
+    passes a vertex twice splits there, so rings that touch at a vertex stay apart.
+    After noding and parity no two paths leave a vertex on one ray, so this order is
+    total. Each ring runs counterclockwise from its lowest vertex, and the rings come
+    sorted. So the rings depend only on the noded edges of odd count: not on member
+    order, on way direction, on how members split a ring, or on how they split or repeat
+    a path that overlaps another. An inner vertex on an outer way counts as on the outer
+    rings for holding its block, also where that way's edges cancel.
 - **Grid:** relations are assembled on the OSM grid of 1e-7 degrees. Each vertex becomes
     the integers `(round(lon * 1e7), round(lat * 1e7))`, every predicate (orientation, a
     point on an edge, the order of edges around a vertex, signed area, containment,
@@ -126,11 +133,15 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     Float predicates with tolerances and exact fallbacks: each knife-edge input they
     were fixed for led to another where two of them disagreed. Holding each inner ring
     by one outer ring, and clipping to the outer rings' union: where ways stitch into
-    rings more than one way, member order changed the fill. Stitching member ways
-    greedily in member order: a spur could take a whole ring with it, as in a square of
-    four ways and a spur, which filled nothing in 48 of its 120 orders. Peeling the
-    shortest dangling spur: length has no bearing on which edges bound the area, and a
-    stray path between two rings has no dangling end.
+    rings more than one way, member order changed the fill. Dropping bridges and walking
+    the paths of the member ways before parity: two overlapping paths that left a vertex
+    on one ray tied in the angle order, so member order picked the outline (area 5 or 11
+    for the same three ways), and a doubled path split into two loops and vanished with
+    any inner vertex on it. Stitching member ways greedily in member order: a spur could
+    take a whole ring with it, as in a square of four ways and a spur, which filled
+    nothing in 48 of its 120 orders. Peeling the shortest dangling spur: length has no
+    bearing on which edges bound the area, and a stray path between two rings has no
+    dangling end.
 - **Limits:** input off the grid, such as caller data or synthetic tests, snaps to the
     nearest grid point, a move of at most 5e-8 degrees (about 5 mm). Vertices that snap
     together merge, and a ring left with fewer than three distinct points is dropped.
@@ -145,24 +156,32 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     inside it. Validity holds on the grid: a vertex that lies exactly on another ring's
     edge in decimal degrees joins that edge, while a validator that works on the binary
     floats, such as GEOS, can see the two rings cross by less than 1e-14 square degrees.
-    Where an odd number of paths meet at a junction and no bridge explains it, the walk
-    keeps the paths it closes into rings and logs and drops the rest. The geometry picks
-    which, the same for every member order, direction, and split, but it need not be the
-    outline the mapper meant: two inner rings that share a way given once keep the ring
-    whose side leaves their lower shared vertex first counterclockwise from -pi. Rings
-    whose boxes overlap heavily are swept for contacts, testing only neighboring edges
-    for crossings. The sweep line keeps its edges in sorted blocks of at most 512, and
-    each edge on it carries the fill state of the face above it until it leaves the
-    line, so a point reads its state from the edge right below it. For n edges, k
-    vertices lying on other edges, and m points, the sweep makes O((n + k + m) log n)
-    comparisons. An insert or delete shifts at most 512 entries in one block, plus two
-    blocks and the list of at most n / 128 blocks when a block splits or merges. Holes
-    go to the smallest shell around them by comparing boxes. When those boxes overlap
-    heavily, a sweep over the output rings takes, at each ring's lowest vertex, the edge
-    right below its lowest edge there: the face above that edge lies in the edge's ring
-    when that ring is a shell with its inside above, and else in the shell around that
-    ring, in O(n log n) comparisons. When two edges cross, every pair of overlapping
-    boxes is compared.
+    After noding and parity, a part of the edge graph with no bridge can still hold a
+    junction where an odd number of paths meet, such as three paths between two junctions,
+    and no set of rings covers every path there. The walk keeps the paths it closes
+    into rings and logs and drops the rest. The noded edges of odd count alone decide
+    which, by the walk's start and turn rules, so the rings, and the fill, come out the
+    same for every member order, way direction, and split of the members, and for every
+    split or repeat of a path that overlaps another; elsewhere every noded edge of odd
+    count on a cycle lies on a kept ring. The kept rings need not be the outline the
+    mapper meant: two inner rings that share a way given once keep the ring whose side
+    leaves their lower shared vertex first counterclockwise from -pi. Edges that cross
+    are not split for stitching; the fill handles them as above. The ways are noded,
+    with one more search for contacts over them, only when stitching them as given drops
+    an edge or the fill's search finds a vertex of a role inside an edge of that role;
+    otherwise noding and parity would change nothing. Rings whose boxes overlap heavily
+    are swept for contacts, testing only neighboring edges for crossings. The sweep line
+    keeps its edges in sorted blocks of at most 512, and each edge on it carries the
+    fill state of the face above it until it leaves the line, so a point reads its state
+    from the edge right below it. For n edges, k vertices lying on other edges, and m
+    points, the sweep makes O((n + k + m) log n) comparisons. An insert or delete shifts
+    at most 512 entries in one block, plus two blocks and the list of at most n / 128
+    blocks when a block splits or merges. Holes go to the smallest shell around them by
+    comparing boxes. When those boxes overlap heavily, a sweep over the output rings
+    takes, at each ring's lowest vertex, the edge right below its lowest edge there: the
+    face above that edge lies in the edge's ring when that ring is a shell with its
+    inside above, and else in the shell around that ring, in O(n log n) comparisons.
+    When two edges cross, every pair of overlapping boxes is compared.
 
 ### D-04: Tiles of at most 2,500 km²
 
