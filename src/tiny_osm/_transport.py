@@ -218,7 +218,7 @@ def _overpass_error_line(text: str) -> str:
     return text[:200].strip()
 
 
-def _json_error(data: Any) -> str | None:
+def json_error(data: Any) -> str | None:
     """Return the error an Overpass JSON answer reports, or ``None`` for a complete answer.
 
     A timed-out or out-of-memory query comes back as HTTP 200 with the elements found so
@@ -241,7 +241,7 @@ def _read_answer(resp: httpx2.Response) -> tuple[Any, str | None]:
         data = _json_loads(resp.content)
     except ValueError:  # JSONDecodeError from json, DecodeError from msgspec
         return None, _overpass_error_line(resp.text)
-    return data, _json_error(data)
+    return data, json_error(data)
 
 
 def _cooldown_left(mirror: str) -> float:

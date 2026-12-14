@@ -89,7 +89,16 @@ def test_no_cache_by_default(posts, monkeypatch):
     assert len(posts) == 2
 
 
-@pytest.mark.parametrize("content", [b"{not json", b"[]", b'{"remark": "x"}'])
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"{not json",
+        b"[]",
+        b'{"remark": "x"}',
+        b'{"elements": [], "remark": "runtime error: Query timed out"}',
+        b'{"elements": [], "error": "banned"}',
+    ],
+)
 def test_unusable_cache_file_is_refetched_and_replaced(posts, tmp_path, content):
     _fetch(cache_dir=tmp_path)
     (cached,) = tmp_path.iterdir()

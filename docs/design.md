@@ -239,8 +239,8 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     `<sha256 of the sorted server list and the query>.json` in that directory, written
     through a temporary file and renamed into place. A later identical query to the same
     servers, in any order, reads the file and sends no request. An unreadable file, or
-    one without an `elements` list, is logged and fetched again. Entries never expire.
-    Without either setting nothing is cached.
+    one that a mirror's answer would fail as an error (D-13), is logged and fetched
+    again. Entries never expire. Without either setting nothing is cached.
 - **Why:** Reruns in CI, notebooks, and Lambda repeat the same queries, and every repeat
     spends a slot on a shared server (D-07). The query text holds the bounding box,
     filter, node choice, and date. The servers belong in the key because a regional
