@@ -1579,6 +1579,24 @@ def test_overlapping_and_doubled_paths_cancel_in_linear_time():
     _grows_linearly(run, 4000)
 
 
+def test_copies_of_paths_through_one_split_point_node_in_linear_time():
+    """Copies of a square's edge, half of them with a vertex at its middle, stay linear."""
+
+    def run(n: int) -> float:
+        square = [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)]
+        paths = [[(0, 0), (4, 0)], [(0, 0), (2, 0), (4, 0)]] * n
+        members = [_member("outer", way, ref=i) for i, way in enumerate([square, *paths])]
+        rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
+        start = time.perf_counter()
+        feature = _relation_to_feature(rel)
+        elapsed = time.perf_counter() - start
+        assert feature is not None
+        assert _signed_area(feature["geometry"]["coordinates"][0]) == 16
+        return elapsed
+
+    _grows_linearly(run, 1600)
+
+
 def test_huge_ring_with_spurs_needs_no_recursion():
     """200,000 vertices with spurs make a search deeper than Python's recursion limit."""
     n = 100_000

@@ -1285,30 +1285,69 @@ def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_
     return pts
 
 
+def _distinct(ways: list[_Ring], outers: int) -> tuple[list[_Ring], int, list[list[_Edge]]]:
+    """Each role's edges of *ways* once, as chains, the outer chains first.
+
+    Also returns the number of outer chains and, for each way, the chain edge of each of
+    its edges, so parallel copies of an edge share one.
+    """
+    first: dict[tuple[bool, _Point, _Point], _Edge] = {}
+    chains: list[_Ring] = []
+    edges: list[list[_Edge]] = []
+    n = 0
+    for w, way in enumerate(ways):
+        role, chain, mine = w < outers, [way[0]], []
+        for p, q in pairwise(way):
+            key = (role, p, q) if p < q else (role, q, p)
+            if key not in first:
+                first[key] = (len(chains), len(chain) - 1)
+                chain.append(q)
+            elif len(chain) > 1:
+                chains.append(chain)
+                chain = [q]
+            else:
+                chain = [q]
+            mine.append(first[key])
+        chains += [chain] if len(chain) > 1 else []
+        edges.append(mine)
+        n = len(chains) if role else n
+    return chains, n, edges
+
+
 def _node(ways: list[_Ring], outers: int) -> tuple[list[_Ring], bool]:
     """Split each of *ways* at the vertices of its role's ways that lie inside its edges.
 
     The first *outers* ways are outer and the rest inner.  Edges that cross stay whole for
     the fill to handle.  Also returns whether no edges cross and no vertex lies inside an
     edge of the other role, so the rings stitched from the noded ways meet only at shared
-    vertices.
+    vertices.  Contacts are found on each role's distinct edges (see `_distinct`), so
+    parallel copies of an edge do not multiply them.
     """
-    chains = [_Chains(way) for way in ways]
-    everyone = range(len(ways))
-    contacts = _Contacts(outers)
+    rings, n, edges = _distinct(ways, outers)
+    chains = [_Chains(ring) for ring in rings]
+    everyone = range(len(rings))
+    contacts = _Contacts(n)
     if not contacts.boxed(chains, everyone, bounded=True):
-        contacts = _Contacts(outers)
-        if not contacts.swept(ways, everyone):
-            contacts = _Contacts(outers)
+        contacts = _Contacts(n)
+        if not contacts.swept(rings, everyone):
+            contacts = _Contacts(n)
             contacts.boxed(chains, everyone)
-    outer = [w < outers for w in everyone]
+    outer = [r < n for r in everyone]
     inner = [not o for o in outer]
-    noded = list(ways)
     apart = not contacts.crossings
-    for (w, _), points in contacts.splits.items():
-        apart = apart and all(outer[w] == outer[source] for _, source in points)
+    for (r, _), points in contacts.splits.items():
+        apart = apart and all(outer[r] == outer[source] for _, source in points)
+    # Each way's edges take the points of their distinct edge; the sets are shared.
+    splits = contacts.splits
+    contacts.splits = defaultdict(set)
+    for w, mine in enumerate(edges):
+        for k, e in enumerate(mine):
+            if e in splits:
+                contacts.splits[w, k] = splits[e]
+    noded = list(ways)
+    for w, _ in contacts.splits:
         if noded[w] is ways[w]:
-            noded[w] = _noded(ways[w], w, contacts, outer if outer[w] else inner)
+            noded[w] = _noded(ways[w], w, contacts, outer if w < outers else inner)
     return noded, apart
 
 
