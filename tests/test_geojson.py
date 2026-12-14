@@ -512,6 +512,17 @@ class TestRelationToFeature:
         (ring,) = feat["geometry"]["coordinates"]
         assert _signed_area(ring) == 14
 
+    def test_hole_with_every_vertex_on_the_cut_shell_is_cut(self):
+        # Cutting the first hole puts (3, 3), the second's last free vertex, on the shell.
+        outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
+        first = _member("inner", [(3, 1), (4, 1), (4, 3), (3, 3), (3, 1)], ref=1)
+        second = _member("inner", [(0, 3), (3, 3), (3, 4), (0, 4), (0, 3)], ref=2)
+        rel = {"type": "relation", "id": 16, "tags": {"type": "multipolygon"}}
+        feat = _relation_to_feature({**rel, "members": [outer, first, second]})
+        assert feat is not None
+        assert feat["geometry"]["type"] == "MultiPolygon"
+        assert sorted(_signed_area(p[0]) for p in feat["geometry"]["coordinates"]) == [1, 10]
+
     def test_multipolygon_with_inner_hole(self):
         # Outer 20x20 square, inner 2x2 hole fully contained
         outer = _member(

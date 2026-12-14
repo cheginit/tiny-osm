@@ -351,6 +351,9 @@ def _ring_holds(
         touching = [p for p in inner[:-1] if edges.touches(p)]
     on_edge = {_endpoint(p) for p in touching}
     off_edge = [p for p in inner[:-1] if _endpoint(p) not in on_edge]
+    if not off_edge:  # every vertex on outer's edge, as once an earlier cut reaches them
+        midpoints = ([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] for a, b in pairwise(inner))
+        off_edge = [m for m in midpoints if not edges.touches(m)]
     return bool(off_edge) and all(edges.contains(p) for p in off_edge)
 
 
