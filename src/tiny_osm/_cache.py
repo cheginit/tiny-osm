@@ -5,15 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import tempfile
 from pathlib import Path
 from typing import Any
 
-import httpx2
-
 from tiny_osm._logging import logger
-from tiny_osm._transport import json_error
+from tiny_osm._transport import json_error, server_identity
 from tiny_osm.exceptions import ValidationError
 
 _CACHE_ENV = "TINY_OSM_CACHE_DIR"
@@ -30,28 +27,13 @@ def resolve_cache_dir(cache_dir: str | os.PathLike[str] | None) -> Path | None:
     return Path(cache_dir).expanduser()
 
 
-_ESCAPE = re.compile(rb"%([0-9A-Fa-f]{2})")
-_UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-
-
-def _decode_unreserved(match: re.Match[bytes]) -> bytes:
-    byte = int(match[1], 16)
-    return bytes([byte]) if byte in _UNRESERVED else match[0].upper()
-
-
-def _identity(server: str) -> str:
-    """*server* without its userinfo and with each percent escape in one spelling (RFC 3986 6.2.2)."""
-    url = httpx2.URL(server).copy_with(userinfo=b"", fragment=None)
-    return str(url.copy_with(raw_path=_ESCAPE.sub(_decode_unreserved, url.raw_path)))
-
-
 def key(servers: list[str], query: str) -> str:
     """Return the text that names the answer to *query* from *servers*.
 
     A regional mirror answers outside its extract with a valid empty answer, so the
     servers asked are part of what the answer is; their order and spelling are not.
     """
-    return "\n".join([*sorted({_identity(s) for s in servers}), "", query])
+    return "\n".join([*sorted({server_identity(s) for s in servers}), "", query])
 
 
 def _path(cache_dir: Path, key: str) -> Path:
