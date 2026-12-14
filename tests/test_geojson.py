@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from itertools import pairwise, permutations
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -18,6 +20,9 @@ from tiny_osm._geojson import (
     _way_to_feature,
     elements_to_features,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # ---------------------------------------------------------------------------
 # _is_area - the closed-way-is-area heuristic
@@ -819,58 +824,70 @@ def test_hole_on_a_sloping_shell_edge_becomes_a_notch():
     assert _signed_area(ring) == pytest.approx(0.105 - 0.00105)
 
 
+def _grows_linearly(run: Callable[[int], float], n: int) -> None:
+    """Fail when *run(n)* takes far more than 4x *run(n // 4)*; quadratic work takes 16x."""
+    small = min(run(n // 4) for _ in range(2))
+    assert run(n) < 8 * small + 0.05
+
+
 def test_large_relation_assembles_in_linear_time():
-    """A detailed lake with an island, split into two-point members, stays fast."""
+    """A detailed lake with an island, split into two-point members, stays linear."""
     import math
-    import time
 
-    def circle(n: int, r: float) -> list[list[float]]:
-        pts = [
-            [r * math.cos(2 * math.pi * i / n), r * math.sin(2 * math.pi * i / n)] for i in range(n)
-        ]
-        return [*pts, pts[0]]
+    def run(n: int) -> float:
+        def circle(r: float) -> list[list[float]]:
+            step = 2 * math.pi / n
+            pts = [[r * math.cos(step * i), r * math.sin(step * i)] for i in range(n)]
+            return [*pts, pts[0]]
 
-    shell, hole = circle(8000, 1.0), circle(8000, 0.5)
-    members = [_member("outer", [a, b], ref=i) for i, (a, b) in enumerate(pairwise(shell))]
-    members.append(_member("inner", hole, ref=len(members)))
-    start = time.perf_counter()
-    feature = _relation_to_feature(
-        {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
-    )
-    assert time.perf_counter() - start < 1.0
-    assert feature is not None
-    assert len(feature["geometry"]["coordinates"]) == 2
+        shell, hole = circle(1.0), circle(0.5)
+        members = [_member("outer", [a, b], ref=i) for i, (a, b) in enumerate(pairwise(shell))]
+        members.append(_member("inner", hole, ref=len(members)))
+        rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
+        start = time.perf_counter()
+        feature = _relation_to_feature(rel)
+        elapsed = time.perf_counter() - start
+        assert feature is not None
+        assert len(feature["geometry"]["coordinates"]) == 2
+        return elapsed
+
+    _grows_linearly(run, 8000)
 
 
 def test_hole_on_a_dense_horizontal_shell_edge_cuts_in_linear_time():
-    """A notch along a horizontal shell edge of 8,000 vertices stays fast."""
-    import time
+    """A notch along a horizontal shell edge of 8,000 vertices stays linear."""
 
-    bottom = [(i / 8000, 0.0) for i in range(8001)]
-    on_edge = bottom[2000:6001]
-    hole = [*on_edge, (0.75, 0.5), (0.25, 0.5), on_edge[0]]
-    members = [_member("outer", [*bottom, (1, 1), (0, 1), (0, 0)]), _member("inner", hole, ref=1)]
-    start = time.perf_counter()
-    feature = _relation_to_feature(
-        {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
-    )
-    assert time.perf_counter() - start < 1.0
-    assert feature is not None
-    assert len(feature["geometry"]["coordinates"]) == 1
+    def run(n: int) -> float:
+        bottom = [(i / n, 0.0) for i in range(n + 1)]
+        on_edge = bottom[n // 4 : 3 * n // 4 + 1]
+        hole = [*on_edge, (0.75, 0.5), (0.25, 0.5), on_edge[0]]
+        outer = _member("outer", [*bottom, (1, 1), (0, 1), (0, 0)])
+        rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}}
+        start = time.perf_counter()
+        feature = _relation_to_feature({**rel, "members": [outer, _member("inner", hole, ref=1)]})
+        elapsed = time.perf_counter() - start
+        assert feature is not None
+        assert len(feature["geometry"]["coordinates"]) == 1
+        return elapsed
+
+    _grows_linearly(run, 8000)
 
 
 def test_many_ways_at_one_endpoint_stitch_in_linear_time():
-    """16,000 rings that each pass through (0, 0) as two open ways stay fast."""
-    import time
+    """16,000 rings that each pass through (0, 0) as two open ways stay linear."""
 
-    ways = []
-    for i in range(16000):
-        q = [i + 1.0, 1.0]
-        ways += [[q, [i + 0.5, 2.0], [0.0, 0.0]], [[0.0, 0.0], [i + 0.5, 0.5], q]]
-    start = time.perf_counter()
-    rings, _ = _assemble_rings(ways)
-    assert time.perf_counter() - start < 1.0
-    assert len(rings) == 16000
+    def run(n: int) -> float:
+        ways = []
+        for i in range(n):
+            q = [i + 1.0, 1.0]
+            ways += [[q, [i + 0.5, 2.0], [0.0, 0.0]], [[0.0, 0.0], [i + 0.5, 0.5], q]]
+        start = time.perf_counter()
+        rings, _ = _assemble_rings(ways)
+        elapsed = time.perf_counter() - start
+        assert len(rings) == n
+        return elapsed
+
+    _grows_linearly(run, 16000)
 
 
 def test_cut_rebuilds_no_index_of_an_untouched_shell(monkeypatch):
@@ -893,17 +910,22 @@ def test_cut_rebuilds_no_index_of_an_untouched_shell(monkeypatch):
 
 
 def test_column_of_holes_places_in_linear_time():
-    """16,000 holes stacked in one column stay fast."""
-    import time
-
+    """16,000 holes stacked in one column stay linear."""
     from tiny_osm._geojson import _build_polygons
 
-    shell = [[0.0, 0.0], [2.0, 0.0], [2.0, 32001.0], [0.0, 32001.0], [0.0, 0.0]]
-    holes = [[[0.5, y], [1.5, y], [1.5, y + 1], [0.5, y + 1], [0.5, y]] for y in range(1, 32000, 2)]
-    start = time.perf_counter()
-    polygons = _build_polygons([shell], holes, 1)
-    assert time.perf_counter() - start < 1.0
-    assert len(polygons[0]) == 16001
+    def run(n: int) -> float:
+        top = 2.0 * n + 1
+        shell = [[0.0, 0.0], [2.0, 0.0], [2.0, top], [0.0, top], [0.0, 0.0]]
+        holes = [
+            [[0.5, y], [1.5, y], [1.5, y + 1], [0.5, y + 1], [0.5, y]] for y in range(1, 2 * n, 2)
+        ]
+        start = time.perf_counter()
+        polygons = _build_polygons([shell], holes, 1)
+        elapsed = time.perf_counter() - start
+        assert len(polygons[0]) == n + 1
+        return elapsed
+
+    _grows_linearly(run, 16000)
 
 
 def test_holes_of_two_shells_sharing_an_edge_stay_apart():
@@ -931,23 +953,24 @@ def test_holes_filling_their_shell_leave_no_whole_shell_around_an_island():
 
 
 def test_holes_around_gaps_stay_apart_in_linear_time():
-    """A strip of holes three cells tall that encloses 640 gaps is left as it is, fast."""
-    import time
-
+    """A strip of holes three cells tall that encloses 640 gaps is left as it is, linearly."""
     from tiny_osm._geojson import _build_polygons
 
     def cell(x: int, y: int) -> list[list[float]]:
         return [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1], [x, y]]
 
-    k = 640
-    middle = [cell(x, 1) for x in range(0, 2 * k + 1, 2)]
-    rows = [cell(x, y) for y in (0, 2) for x in range(2 * k + 1)]
-    holes = [*middle[1:-1], middle[0], middle[-1], *rows]
-    shell = [[-1, -1], [2 * k + 2, -1], [2 * k + 2, 4], [-1, 4], [-1, -1]]
-    start = time.perf_counter()
-    polygons = _build_polygons([shell], holes, 1)
-    assert time.perf_counter() - start < 1.0
-    assert len(polygons[0]) == len(holes) + 1
+    def run(k: int) -> float:
+        middle = [cell(x, 1) for x in range(0, 2 * k + 1, 2)]
+        rows = [cell(x, y) for y in (0, 2) for x in range(2 * k + 1)]
+        holes = [*middle[1:-1], middle[0], middle[-1], *rows]
+        shell = [[-1, -1], [2 * k + 2, -1], [2 * k + 2, 4], [-1, 4], [-1, -1]]
+        start = time.perf_counter()
+        polygons = _build_polygons([shell], holes, 1)
+        elapsed = time.perf_counter() - start
+        assert len(polygons[0]) == len(holes) + 1
+        return elapsed
+
+    _grows_linearly(run, 640)
 
 
 def test_flat_hole_on_a_cut_shell_edge_keeps_the_shell():
@@ -964,19 +987,21 @@ def test_flat_hole_on_a_cut_shell_edge_keeps_the_shell():
 
 def test_hole_on_a_dense_edge_beside_a_long_sloping_edge_cuts_fast():
     """The closing edge of this triangle spans the whole dense base in x."""
-    import time
 
-    bottom = [(i / 8000, 0.0) for i in range(8001)]
-    on_edge = bottom[2000:6001]
-    hole = [*on_edge, (0.75, 0.1), (0.25, 0.1), on_edge[0]]
-    members = [_member("outer", [*bottom, (1, 1), (0, 0)]), _member("inner", hole, ref=1)]
-    start = time.perf_counter()
-    feature = _relation_to_feature(
-        {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
-    )
-    assert time.perf_counter() - start < 1.0
-    assert feature is not None
-    assert len(feature["geometry"]["coordinates"]) == 1
+    def run(n: int) -> float:
+        bottom = [(i / n, 0.0) for i in range(n + 1)]
+        on_edge = bottom[n // 4 : 3 * n // 4 + 1]
+        hole = [*on_edge, (0.75, 0.1), (0.25, 0.1), on_edge[0]]
+        outer = _member("outer", [*bottom, (1, 1), (0, 0)])
+        rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}}
+        start = time.perf_counter()
+        feature = _relation_to_feature({**rel, "members": [outer, _member("inner", hole, ref=1)]})
+        elapsed = time.perf_counter() - start
+        assert feature is not None
+        assert len(feature["geometry"]["coordinates"]) == 1
+        return elapsed
+
+    _grows_linearly(run, 8000)
 
 
 @pytest.mark.parametrize("order", list(permutations(range(4))))
@@ -1051,25 +1076,28 @@ def test_hole_left_touching_a_cut_shell_at_points_splits_it(order):
 
 
 def test_tall_and_short_holes_side_by_side_place_in_linear_time():
-    """9,600 thin holes, every third 9,600 times taller than the rest, stay fast."""
-    import time
-
+    """9,600 thin holes, every third 9,600 times taller than the rest, stay linear."""
     from tiny_osm._geojson import _build_polygons
 
-    n, s = 9600, 1e-4
-    holes = [
-        [
-            [2 * i * s, 0.0],
-            [(2 * i + 1) * s, 0.0],
-            [(2 * i + 1) * s, h],
-            [2 * i * s, h],
-            [2 * i * s, 0.0],
+    def run(n: int) -> float:
+        s = 1e-4
+        holes = [
+            [
+                [2 * i * s, 0.0],
+                [(2 * i + 1) * s, 0.0],
+                [(2 * i + 1) * s, h],
+                [2 * i * s, h],
+                [2 * i * s, 0.0],
+            ]
+            for i in range(n)
+            for h in [s * (n if i % 3 == 0 else 1)]
         ]
-        for i in range(n)
-        for h in [s * (n if i % 3 == 0 else 1)]
-    ]
-    shell = [[-s, -s], [2 * n * s, -s], [2 * n * s, (n + 1) * s], [-s, (n + 1) * s], [-s, -s]]
-    start = time.perf_counter()
-    polygons = _build_polygons([shell], holes, 1)
-    assert time.perf_counter() - start < 1.0
-    assert len(polygons[0]) == n + 1
+        top = (n + 1) * s
+        shell = [[-s, -s], [2 * n * s, -s], [2 * n * s, top], [-s, top], [-s, -s]]
+        start = time.perf_counter()
+        polygons = _build_polygons([shell], holes, 1)
+        elapsed = time.perf_counter() - start
+        assert len(polygons[0]) == n + 1
+        return elapsed
+
+    _grows_linearly(run, 9600)
