@@ -181,9 +181,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 - **Status:** accepted, 2026-12-10.
 - **Decision:** A mirror that answers 429, from `/interpreter` or from `/status`, gets
-    no query for 30 s. The cooldown is per mirror and lives for the process, so later
-    queries start with the other mirrors and wait out the rest of the 30 s only when no
-    other mirror is left.
+    no query for 30 s. The cooldown is per server (scheme, host, and port), so every URL
+    of one server shares it, and it lives for the process, so later queries start with
+    the other mirrors and wait out the rest of the 30 s only when no other mirror is
+    left.
 - **Why:** The overpass-api.de operators ban IPs that ignore a 429 and ask for at least
     30 s before the next query
     ([forum thread](https://community.openstreetmap.org/t/blocked-ip-on-overpass-api/146883)).
