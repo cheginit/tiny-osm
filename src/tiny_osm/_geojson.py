@@ -27,8 +27,9 @@ Geometry rules
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict, deque
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from math import isqrt
 from typing import Any
 
@@ -298,28 +299,38 @@ class _Edges:
         self.xmin, self.xmax, self.ymin, self.ymax = min(xs), max(xs), min(ys), max(ys)
         self.n = max(1, isqrt(len(ring)))
         self.height = (self.ymax - self.ymin) / self.n or 1.0
-        self.bands: list[list[tuple[float, float, float, float, int]]] = [[] for _ in range(self.n)]
+        bands: list[list[tuple[float, float, float, float, int]]] = [[] for _ in range(self.n)]
         for k, ((x0, y0), (x1, y1)) in enumerate(pairwise(ring)):
             for band in range(self._band(min(y0, y1)), self._band(max(y0, y1)) + 1):
-                self.bands[band].append((x0, y0, x1, y1, k))
-
-    def _nearby(self, y: float) -> list[tuple[float, float, float, float, int]]:
-        return self.bands[self._band(y)] if self.ymin <= y <= self.ymax else []
+                bands[band].append((x0, y0, x1, y1, k))
+        # Horizontal edges never cross a ray, and many can share one band, so the point-on-edge
+        # test finds edges by their x extent: sorted by left end, with the running right end.
+        self.sloped = [[e for e in band if e[1] != e[3]] for band in bands]
+        self.bands = [sorted(band, key=lambda e: min(e[0], e[2])) for band in bands]
+        self.lefts = [[min(e[0], e[2]) for e in band] for band in self.bands]
+        self.reach = [list(accumulate((max(e[0], e[2]) for e in band), max)) for band in self.bands]
 
     def edges_through(self, point: list[float]) -> list[int]:
         """Indexes of the edges that *point* lies on, the first edge being 0."""
         x, y = point
-        if not self.xmin <= x <= self.xmax:
+        if not (self.xmin <= x <= self.xmax and self.ymin <= y <= self.ymax):
             return []  # exact: a point on an edge lies between its endpoints
-        # A point computed on a sloping edge rounds to within a few ulps of it.
-        return [
-            k
-            for x0, y0, x1, y1, k in self._nearby(y)
-            if min(x0, x1) <= x <= max(x0, x1)
-            and min(y0, y1) <= y <= max(y0, y1)
-            and abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
-            <= (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50
-        ]
+        band = self._band(y)
+        edges, reach = self.bands[band], self.reach[band]
+        found: list[int] = []
+        i = bisect_right(self.lefts[band], x)
+        while i and reach[i - 1] >= x:
+            i -= 1
+            x0, y0, x1, y1, k = edges[i]
+            # A point computed on a sloping edge rounds to within a few ulps of it.
+            if (
+                x <= max(x0, x1)
+                and min(y0, y1) <= y <= max(y0, y1)
+                and abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
+                <= (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50
+            ):
+                found.append(k)
+        return found
 
     def touches(self, point: list[float]) -> bool:
         """Return ``True`` if *point* lies on an edge."""
@@ -329,7 +340,9 @@ class _Edges:
         """Ray-casting point-in-ring test."""
         x, y = point
         inside = False
-        for x0, y0, x1, y1, _ in self._nearby(y):
+        if not self.ymin <= y <= self.ymax:
+            return False
+        for x0, y0, x1, y1, _ in self.sloped[self._band(y)]:
             if ((y1 > y) != (y0 > y)) and (x < (x0 - x1) * (y - y1) / (y0 - y1) + x1):
                 inside = not inside
         return inside
