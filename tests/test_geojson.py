@@ -803,6 +803,19 @@ class TestElementsToFeatures:
             fc = elements_to_features([{"elements": [el]} for el in order])
             assert fc["features"] == []
 
+    def test_complete_copy_whose_outer_edges_cancel_wins(self):
+        square = [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)]
+        dense = _member("outer", [(0, 0), (2, 0), *square[1:]], ref=1)
+        hole = {"lat": 0, "lon": 2}
+        broken = {**dense, "geometry": [None if p == hole else p for p in dense["geometry"]]}
+        rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
+        complete = {**rel, "members": [_member("outer", square), dense]}
+        incomplete = {**rel, "members": [_member("outer", square), broken]}
+        assert len(elements_to_features([{"elements": [incomplete]}])["features"]) == 1
+        for order in ([complete], [complete, incomplete], [incomplete, complete]):
+            fc = elements_to_features([{"elements": [el]} for el in order])
+            assert fc["features"] == []
+
     @pytest.mark.parametrize(
         "members",
         [

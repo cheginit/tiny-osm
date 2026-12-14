@@ -1649,6 +1649,8 @@ def _relation_ways(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
 def _relation_fill(relation: dict[str, Any]) -> _EvenOdd | None:
     """The even-odd fill of an area relation's rings; None when it has no outer ring.
 
+    Outer ways whose every edge cancels by parity fill nothing, which is a fill all the same.
+
     The ways of each role are noded (see `_node`) unless their rings hold each of their
     edges once and no vertex of a role lies inside an edge of that role, when noding would
     change nothing.
@@ -1668,8 +1670,11 @@ def _relation_fill(relation: dict[str, Any]) -> _EvenOdd | None:
     n = len(outer_ways)
     noded, apart = _node([*outer_ways, *inner_ways], n)
     outers = _assemble_rings(noded[:n], relation["id"], "outer")
+    if not outers:
+        cancels = not _odd_edges(noded[:n]) and any(len(set(way)) > 1 for way in outer_ways)
+        return _EvenOdd([], [], relation["id"]) if cancels else None
     inners = _assemble_rings(noded[n:], relation["id"], "inner")
-    return _EvenOdd(outers, inners, relation["id"], apart=apart) if outers else None
+    return _EvenOdd(outers, inners, relation["id"], apart=apart)
 
 
 def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
@@ -1754,8 +1759,8 @@ class FeatureMerger:
             key = (el["type"], el["id"])
             # Copies from other tiles or mirrors can differ at an extract's edge: the copy
             # with the fewest incomplete ring ways that still converts wins, the first on
-            # a tie.  A complete relation with an outer ring wins even when its rings
-            # cancel to nothing.
+            # a tie.  A complete relation with an outer ring, or whose outer edges all
+            # cancel by parity, wins even when it fills nothing.
             incomplete = _incomplete_ways(el)
             best = self._best.get(key)
             if best is not None and best[0] <= incomplete:
