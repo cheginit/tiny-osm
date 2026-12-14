@@ -27,11 +27,13 @@ Geometry rules
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections import defaultdict, deque
-from itertools import accumulate, pairwise
+from itertools import pairwise, takewhile
 from math import floor, isqrt
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 from tiny_osm._logging import logger
 
@@ -284,6 +286,37 @@ class _OpenWays:
         return None
 
 
+_Edge = tuple[float, float, float, float, int]
+
+
+class _Spans:
+    """A centered interval tree over edges' x extents, for the edges that span an x."""
+
+    def __init__(self, edges: list[_Edge]) -> None:
+        ends = sorted(x for e in edges for x in (e[0], e[2]))
+        self.center = ends[len(ends) // 2]
+        mid = [e for e in edges if min(e[0], e[2]) <= self.center <= max(e[0], e[2])]
+        self.by_left = sorted(mid, key=lambda e: min(e[0], e[2]))
+        self.by_right = sorted(mid, key=lambda e: max(e[0], e[2]), reverse=True)
+        left = [e for e in edges if max(e[0], e[2]) < self.center]
+        right = [e for e in edges if min(e[0], e[2]) > self.center]
+        self.left = _Spans(left) if left else None
+        self.right = _Spans(right) if right else None
+
+    def spanning(self, x: float) -> Iterator[_Edge]:
+        node: _Spans | None = self
+        while node is not None:
+            if x < node.center:
+                yield from takewhile(lambda e: min(e[0], e[2]) <= x, node.by_left)
+                node = node.left
+            elif x > node.center:
+                yield from takewhile(lambda e: max(e[0], e[2]) >= x, node.by_right)
+                node = node.right
+            else:
+                yield from node.by_left
+                node = None
+
+
 class _Edges:
     """A ring's edges bucketed into horizontal bands, so a point test reads one band.
 
@@ -300,16 +333,14 @@ class _Edges:
         self.xmin, self.xmax, self.ymin, self.ymax = min(xs), max(xs), min(ys), max(ys)
         self.n = max(1, isqrt(len(ring)))
         self.height = (self.ymax - self.ymin) / self.n or 1.0
-        bands: list[list[tuple[float, float, float, float, int]]] = [[] for _ in range(self.n)]
+        self.bands: list[list[_Edge]] = [[] for _ in range(self.n)]
         for k, ((x0, y0), (x1, y1)) in enumerate(pairwise(ring)):
             for band in range(self._band(min(y0, y1)), self._band(max(y0, y1)) + 1):
-                bands[band].append((x0, y0, x1, y1, k))
+                self.bands[band].append((x0, y0, x1, y1, k))
         # Horizontal edges never cross a ray, and many can share one band, so the point-on-edge
-        # test finds edges by their x extent: sorted by left end, with the running right end.
-        self.sloped = [[e for e in band if e[1] != e[3]] for band in bands]
-        self.bands = [sorted(band, key=lambda e: min(e[0], e[2])) for band in bands]
-        self.lefts = [[min(e[0], e[2]) for e in band] for band in self.bands]
-        self.reach = [list(accumulate((max(e[0], e[2]) for e in band), max)) for band in self.bands]
+        # test finds a band's edges by x extent, through a tree built on first use.
+        self.sloped = [[e for e in band if e[1] != e[3]] for band in self.bands]
+        self.spans: dict[int, _Spans] = {}
 
     def edges_through(self, point: list[float]) -> list[int]:
         """Indexes of the edges that *point* lies on, the first edge being 0."""
@@ -317,21 +348,18 @@ class _Edges:
         if not (self.xmin <= x <= self.xmax and self.ymin <= y <= self.ymax):
             return []  # exact: a point on an edge lies between its endpoints
         band = self._band(y)
-        edges, reach = self.bands[band], self.reach[band]
-        found: list[int] = []
-        i = bisect_right(self.lefts[band], x)
-        while i and reach[i - 1] >= x:
-            i -= 1
-            x0, y0, x1, y1, k = edges[i]
-            # A point computed on a sloping edge rounds to within a few ulps of it.
-            if (
-                x <= max(x0, x1)
-                and min(y0, y1) <= y <= max(y0, y1)
-                and abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
-                <= (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50
-            ):
-                found.append(k)
-        return found
+        if not self.bands[band]:
+            return []
+        if band not in self.spans:
+            self.spans[band] = _Spans(self.bands[band])
+        # A point computed on a sloping edge rounds to within a few ulps of it.
+        return [
+            k
+            for x0, y0, x1, y1, k in self.spans[band].spanning(x)
+            if min(y0, y1) <= y <= max(y0, y1)
+            and abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
+            <= (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50
+        ]
 
     def touches(self, point: list[float]) -> bool:
         """Return ``True`` if *point* lies on an edge."""
