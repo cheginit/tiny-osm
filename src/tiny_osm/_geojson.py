@@ -862,11 +862,10 @@ class _EvenOdd:
 _AREA_RELATIONS = frozenset({"multipolygon", "boundary"})
 
 
-def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
-    tags = relation.get("tags") or {}
-    if tags.get("type") not in _AREA_RELATIONS:
-        return None
-
+def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
+    """The outer and inner rings of an area relation's members; none for other relations."""
+    if (relation.get("tags") or {}).get("type") not in _AREA_RELATIONS:
+        return [], []
     ways: dict[str, list[list[list[float]]]] = {"outer": [], "inner": []}
     for member in relation.get("members", []):
         if member.get("type") != "way":
@@ -885,8 +884,12 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    outer_rings = _assemble_rings(ways["outer"])
-    inner_rings = _assemble_rings(ways["inner"])
+    return _assemble_rings(ways["outer"]), _assemble_rings(ways["inner"])
+
+
+def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
+    tags = relation.get("tags") or {}
+    outer_rings, inner_rings = _relation_rings(relation)
     if not outer_rings:
         return None
     polygons = _EvenOdd(outer_rings, inner_rings, relation["id"]).polygons()
@@ -951,8 +954,8 @@ class FeatureMerger:
     def __init__(self, *, node_ids: bool = False) -> None:
         self._node_ids = node_ids
         # Per element, the incomplete-way count and feature of its best copy so far, or
-        # None while no copy converts.  A complete relation whose rings fill nothing keeps
-        # the feature None.
+        # None while no copy converts.  A complete relation whose outer rings fill nothing
+        # keeps the feature None.
         self._best: dict[tuple[str, int], tuple[int, dict[str, Any] | None] | None] = {}
 
     def add(self, response: dict[str, Any]) -> None:
@@ -963,15 +966,15 @@ class FeatureMerger:
             key = (el["type"], el["id"])
             # Copies from other tiles or mirrors can differ at an extract's edge: the copy
             # with the fewest incomplete ring ways that still converts wins, the first on
-            # a tie.  A complete relation with members wins even when its rings cancel to
-            # nothing.
+            # a tie.  A complete relation with an outer ring wins even when its rings
+            # cancel to nothing.
             incomplete = _incomplete_ways(el)
             best = self._best.get(key)
             if best is not None and best[0] <= incomplete:
                 continue
             feature = _element_to_feature(el, node_ids=self._node_ids)
             if feature is not None or (
-                incomplete == 0 and el["type"] == "relation" and el.get("members")
+                incomplete == 0 and el["type"] == "relation" and _relation_rings(el)[0]
             ):
                 self._best[key] = (incomplete, feature)
             else:

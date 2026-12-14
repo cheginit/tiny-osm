@@ -798,6 +798,29 @@ class TestElementsToFeatures:
             fc = elements_to_features([{"elements": [el]} for el in order])
             assert fc["features"] == []
 
+    @pytest.mark.parametrize(
+        "members",
+        [
+            [{"type": "node", "ref": 3, "role": "label"}],
+            [_member("subarea", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])],
+            [_member("inner", [(1, 1), (2, 1), (2, 2), (1, 2), (1, 1)])],
+            [_member("outer", [(0, 0)])],
+            [_member("outer", [(0, 0), (4, 4)])],
+        ],
+        ids=["label node", "ignored role", "inner only", "one point", "unclosable"],
+    )
+    def test_copy_with_no_outer_ring_never_wins(self, members):
+        outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
+        inner = _member("inner", [(1, 1), (2, 1), (2, 2), (1, 2), (1, 1)], ref=1)
+        rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
+        hollow = {**rel, "members": members}
+        complete = {**rel, "members": [outer]}
+        incomplete = {**rel, "members": [outer, {**inner, "geometry": [None]}]}
+        for usable in (complete, incomplete):
+            for order in ([hollow, usable], [usable, hollow]):
+                fc = elements_to_features([{"elements": [el]} for el in order])
+                assert len(fc["features"]) == 1
+
     def test_unknown_element_type_is_skipped(self):
         fc = elements_to_features([{"elements": [{"type": "bogus", "id": 1}]}])
         assert fc["features"] == []
