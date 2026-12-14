@@ -414,16 +414,11 @@ def _ring_holds(
     return bool(off_edge) and all(edges.contains(p) for p in off_edge)
 
 
-def _holder(
-    edges: list[_Edges], inner: _Ring, *, on_edge: bool = True
-) -> tuple[int, list[list[float]]] | None:
-    """First ring in *edges* that holds *inner*, as its index and *inner*'s vertices on its edges.
-
-    Without *on_edge*, a ring with every vertex of *inner* on its edges does not hold it.
-    """
+def _holder(edges: list[_Edges], inner: _Ring) -> tuple[int, list[list[float]]] | None:
+    """First ring in *edges* that holds *inner*, as its index and *inner*'s vertices on its edges."""
     for i, outer in enumerate(edges):
         touching = [p for p in inner[:-1] if outer.touches(p)]
-        if (on_edge or len(touching) < len(inner) - 1) and _ring_holds(outer, inner, touching):
+        if _ring_holds(outer, inner, touching):
             return i, touching
     return None
 
@@ -723,24 +718,22 @@ def _build_polygons(
     holders = [None if (f := _holder(edges, inner)) is None else f[0] for inner in inner_rings]
     inner_rings = _merge_adjacent(inner_rings, holders, edges)
     placed: list[tuple[list[list[float]], int | None]] = []
-    cut = False
-    for inner in inner_rings:
-        found = _holder(edges, inner)
-        pieces = None if found is None else _cut_shared_edges(outers[found[0]], inner, found[1])
-        if found is None or pieces is None:
-            placed.append((inner, None if found is None else found[0]))
-        else:
-            outers[found[0] : found[0] + 1] = pieces
-            edges[found[0] : found[0] + 1] = [_Edges(ring) for ring in pieces]
-            cut = True
-    if cut:  # the shells changed, so place the remaining holes again
-        order = sorted(range(len(outers)), key=lambda i: _ring_area(outers[i]))
-        outers, edges = [outers[i] for i in order], [edges[i] for i in order]
-        # No cut follows, and a hole with every vertex on its shell is valid only once cut.
-        placed = [
-            (inner, None if (f := _holder(edges, inner, on_edge=False)) is None else f[0])
-            for inner, _ in placed
-        ]
+    cut = True
+    while cut:  # a cut can put another hole on its shell, so place the rest until none cuts
+        placed, cut = [], False
+        for inner in inner_rings:
+            found = _holder(edges, inner)
+            pieces = None if found is None else _cut_shared_edges(outers[found[0]], inner, found[1])
+            if found is None or pieces is None:
+                placed.append((inner, None if found is None else found[0]))
+            else:
+                outers[found[0] : found[0] + 1] = pieces
+                edges[found[0] : found[0] + 1] = [_Edges(ring) for ring in pieces]
+                cut = True
+        if cut:
+            order = sorted(range(len(outers)), key=lambda i: _ring_area(outers[i]))
+            outers, edges = [outers[i] for i in order], [edges[i] for i in order]
+            inner_rings = [inner for inner, _ in placed]
 
     polygons = [[ring] for ring in outers]
     for inner, idx in placed:
