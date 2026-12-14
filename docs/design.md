@@ -123,7 +123,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     output stays valid, but an edge can move by up to a pixel, an edge passing within
     half a unit of a vertex comes to touch it, and a part thinner than a pixel can
     vanish. An inner ring held by an outer ring that it pokes out of keeps only its part
-    inside the outer rings.
+    inside the outer rings. Validity holds on the grid: a vertex that lies exactly on
+    another ring's edge in decimal degrees joins that edge, while a validator that works
+    on the binary floats, such as GEOS, can see the two rings cross by less than 1e-14
+    square degrees.
 
 ### D-04: Tiles of at most 2,500 km²
 
