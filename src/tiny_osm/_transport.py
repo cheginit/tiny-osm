@@ -79,6 +79,24 @@ def _normalize_server(server: str) -> str:
     return str(url)
 
 
+_URL = re.compile(r"https?://[^\s'\"<>]+")
+
+
+def redact(text: str) -> str:
+    """*text* with the userinfo and query of each URL in it masked, as either can hold a secret."""
+
+    def mask(match: re.Match[str]) -> str:
+        try:
+            url = httpx2.URL(match[0])
+        except httpx2.InvalidURL:
+            return "<url>"
+        if url.userinfo:
+            url = url.copy_with(username="***", password=None)
+        return str(url.copy_with(query=b"***") if url.query else url)
+
+    return _URL.sub(mask, text)
+
+
 def resolve_servers(servers: Sequence[str] | None) -> list[str]:
     """Return *servers*, else ``TINY_OSM_SERVERS``, else the default mirrors."""
     if servers is None:
@@ -191,7 +209,7 @@ def _overpass_pause(mirror: str, refused: set[str]) -> httpx2.HTTPError | None:
         if action == "wait":
             # Same budget as polling; a longer wait proceeds like an exhausted poll.
             seconds = min(seconds, _SLOT_WAIT_MAX)
-            logger.info(f"No Overpass slot on {mirror!r}; waiting {seconds:.0f}s…")
+            logger.info(f"No Overpass slot on {redact(mirror)!r}; waiting {seconds:.0f}s…")
             time.sleep(seconds)
             return None
         # action == "poll": all slots occupied, re-check after a short pause.
@@ -257,7 +275,7 @@ def _wait_for_cooldown(mirror: str, pending: list[str]) -> bool:
     if any(_cooldown_left(m) <= 0 for m in pending):
         pending.append(mirror)  # its /status just answered 429; a free mirror goes first
         return False
-    logger.info(f"{mirror!r} answered 429; waiting {wait:.0f}s before querying it…")
+    logger.info(f"{redact(mirror)!r} answered 429; waiting {wait:.0f}s before querying it…")
     time.sleep(wait)
     return True
 
@@ -307,18 +325,20 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
                         raise
                     _note_failure(mirror, exc, refused)
                     logger.info(
-                        f"HTTP {exc.response.status_code} on {mirror!r}; trying next mirror…"
+                        f"HTTP {exc.response.status_code} on {redact(mirror)!r}; trying next mirror…"
                     )
                 except httpx2.RequestError as exc:  # transport, decoding, or redirect-loop error
                     last_exc = exc
-                    logger.debug(f"Request error on {mirror!r}: {exc}; trying next mirror…")
+                    logger.debug(f"Request error on {redact(mirror)!r}: {exc}; trying next mirror…")
                     time.sleep(_TRANSPORT_BACKOFF)
                 else:
                     data, detail = _read_answer(resp)
                     if detail is None:
                         return data
                     last_exc = RuntimeError(detail)
-                    logger.warning(f"Error answer from {mirror!r}: {detail}; trying next mirror…")
+                    logger.warning(
+                        f"Error answer from {redact(mirror)!r}: {detail}; trying next mirror…"
+                    )
             # All mirrors failed this round - sleep before the next round, unless all refused.
             if round_idx < _REQUEST_ROUNDS - 1 and not refused.issuperset(servers):
                 logger.info(
