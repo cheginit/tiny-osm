@@ -783,6 +783,21 @@ class TestElementsToFeatures:
         assert set(by_id) == {"way/5", "relation/6"}
         assert len(by_id["relation/6"]["geometry"]["coordinates"]) == 2
 
+    def test_complete_copy_that_fills_nothing_wins(self):
+        outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
+        left = _member("inner", [(0, 0), (2, 0), (2, 4), (0, 4), (0, 0)], ref=1)
+        right = _member("inner", [(2, 0), (4, 0), (4, 2), (4, 4), (2, 4), (2, 0)], ref=2)
+        broken = {
+            **right,
+            "geometry": [None if p["lon"] == 4 and p["lat"] == 2 else p for p in right["geometry"]],
+        }
+        rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
+        complete = {**rel, "members": [outer, left, right]}
+        incomplete = {**rel, "members": [outer, left, broken]}
+        for order in ([complete], [complete, incomplete], [incomplete, complete]):
+            fc = elements_to_features([{"elements": [el]} for el in order])
+            assert fc["features"] == []
+
     def test_unknown_element_type_is_skipped(self):
         fc = elements_to_features([{"elements": [{"type": "bogus", "id": 1}]}])
         assert fc["features"] == []
