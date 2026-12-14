@@ -1552,3 +1552,25 @@ def test_huge_ring_with_spurs_needs_no_recursion():
     ways += [ring[i : i + 3] for i in range(0, len(ring) - 1, 2)]
     assert n > sys.getrecursionlimit()
     assert [len(r) for r in _assemble_rings(ways)] == [len(ring)]
+
+
+def test_dropped_stitching_material_is_logged_with_its_relation_and_role(caplog, monkeypatch):
+    import logging
+
+    from tiny_osm._logging import logger
+
+    monkeypatch.setattr(logger, "propagate", True)
+    shell = [(0, 0), (6, 0), (6, 6), (0, 6), (0, 0)]
+    members = [
+        _member("outer", shell),
+        _member("outer", [(0, 0), (-1, -1)], ref=1),
+        _member("inner", [(2, 1), (1, 1), (1, 2), (2, 2)], ref=2),
+        _member("inner", [(2, 1), (2, 2)], ref=3),
+        _member("inner", [(2, 1), (3, 1), (3, 2), (2, 2)], ref=4),
+    ]
+    rel = {"type": "relation", "id": 7, "tags": {"type": "multipolygon"}, "members": members}
+    with caplog.at_level(logging.DEBUG, logger="tiny_osm"):
+        assert _relation_to_feature(rel) is not None
+    messages = [rec.message for rec in caplog.records]
+    assert "relation 7: dropped outer paths on no ring: 1" in messages
+    assert "relation 7: dropped an open inner path of 4 points" in messages

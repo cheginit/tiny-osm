@@ -499,7 +499,7 @@ class _Walks:
                 rings += _loops(chain)
                 if chain[0] != chain[-1]:
                     logger.debug(
-                        f"relation {relation_id}: dropped a {role} fragment of {len(chain)} points"
+                        f"relation {relation_id}: dropped an open {role} path of {len(chain)} points"
                     )
         return rings
 
@@ -514,7 +514,7 @@ def _assemble_rings(ways: list[_Ring], relation_id: int = 0, role: str = "outer"
     """
     paths, cycles = _paths(ways)
     if bridges := _bridges(paths):
-        logger.debug(f"relation {relation_id}: dropped {len(bridges)} {role} paths on no ring")
+        logger.debug(f"relation {relation_id}: dropped {role} paths on no ring: {len(bridges)}")
         paths, more = _paths([path for k, path in enumerate(paths) if k not in bridges])
         cycles += more
     # A cycle repeats no vertex, so one of four points has three distinct ones.
