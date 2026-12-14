@@ -115,7 +115,9 @@ other points of interest are mapped.
     at once.
 - Assembles multipolygon and boundary relations: stitches rings from their member ways,
     splits a ring that passes through a vertex twice, puts each hole in the innermost
-    shell around it, and cuts a hole that shares an edge with its shell into the shell.
+    shell around it, merges holes that share an edge, cuts a hole that shares an edge
+    with its shell into the shell, and splits a shell where a hole meets it at two or
+    more points.
 - Winds rings as RFC 7946 asks (shells counterclockwise, holes clockwise) and applies
     the OSM polygon-features rules (area=yes/no, coastline exceptions, etc.) to closed
     ways.
