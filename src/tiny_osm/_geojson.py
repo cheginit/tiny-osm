@@ -597,9 +597,18 @@ class _Contacts:
             self._walk(owners[u], owners[v], chains)
 
 
-def _filled(state: int) -> bool:
+# A face's state: the parity of the rings around it, how many simple outer rings it lies
+# inside, and one bit per outer ring that touches itself, set inside it.
+_State = tuple[int, int, int]
+
+
+def _filled(state: _State) -> bool:
     """A face is filled inside an odd number of rings, one of them an outer ring."""
-    return state & 1 == 1 and state > 1
+    return state[0] == 1 and (state[1] > 0 or state[2] != 0)
+
+
+def _cross(state: _State, change: _State) -> _State:
+    return state[0] ^ change[0], state[1] + change[1], state[2] ^ change[2]
 
 
 class _Graph:
@@ -651,17 +660,21 @@ class _Graph:
         return rings
 
 
-def _faces(paths: list[tuple[list[_Point], int]], outside: int) -> list[_Ring]:
+def _faces(paths: list[tuple[list[_Point], _State]], outside: _State) -> list[_Ring]:
     """Rings around the filled faces of closed, noded *paths*, the filled side on the left.
 
-    Crossing a path flips a face's state by the path's bits, and *outside* is the state
-    of the face left of the lowest vertex.  Rings that meet at a vertex come back apart.
+    Crossing a path from its left to its right changes a face's state by the path's change,
+    and *outside* is the state of the face left of the lowest vertex.  Rings that meet at a
+    vertex come back apart.
     """
-    flips: dict[tuple[_Point, _Point], int] = defaultdict(int)
-    for pts, bits in paths:
+    # Keyed by the edge from its lower end, the change crossing it from left to right.
+    flips: dict[tuple[_Point, _Point], _State] = defaultdict(lambda: (0, 0, 0))
+    for pts, (parity, count, bits) in paths:
         for p, q in pairwise(pts):
-            if p != q:
-                flips[(p, q) if p < q else (q, p)] ^= bits
+            if p < q:
+                flips[p, q] = _cross(flips[p, q], (parity, count, bits))
+            elif q < p:
+                flips[q, p] = _cross(flips[q, p], (parity, -count, bits))
     graph = _Graph(list(flips))
     # Every neighbor of the lowest vertex lies right of it, so the last turns furthest left.
     low = min(graph.around)
@@ -670,7 +683,8 @@ def _faces(paths: list[tuple[list[_Point], int]], outside: int) -> list[_Ring]:
     for c in queue:
         for p, q in graph.cycles[c]:
             if (other := graph.face[q, p]) not in state:
-                state[other] = state[c] ^ flips[(p, q) if p < q else (q, p)]
+                parity, count, bits = flips[(p, q) if p < q else (q, p)]
+                state[other] = _cross(state[c], (parity, count if p < q else -count, bits))
                 queue.append(other)
     face = graph.face
     return graph.rings(
@@ -725,8 +739,7 @@ class _EvenOdd:
     """The even-odd fill of a relation's outer rings and the inner rings they hold.
 
     An inner ring is held by an outer ring that none of its vertices lies strictly outside;
-    the others are dropped.  The fill is clipped to the outer rings.  A face's state has
-    bit 0 for the parity of the rings around it and bit i + 1 for outer ring i.
+    the others are dropped.  The fill is clipped to the outer rings.
     """
 
     def _held(self, i: int) -> bool:
@@ -756,17 +769,30 @@ class _EvenOdd:
             self.partners[i].append(j)
             self.partners[j].append(i)
         self.kept = [i < len(outers) or self._held(i) for i in range(len(rings))]
-        self.bits = [1 | 2 << i if i < len(outers) else 1 for i in range(len(rings))]
+        # The change in state on entering each ring.
+        links = self.contacts.links
+        bit = {r: 1 << k for k, r in enumerate(r for r in range(self.outers) if (r, r) in links)}
+        self.enter: list[_State] = [
+            (1, int(r < self.outers and r not in bit), bit.get(r, 0)) for r in range(len(rings))
+        ]
 
-    def _outside(self, point: list[float], members: set[int]) -> int:
+    def _outside(self, point: list[float], members: set[int]) -> _State:
         """The state at *point*, off every ring in *members*, from the other kept rings."""
-        state = 0
+        state = (0, 0, 0)
         for b in {b for a in members for b in self.partners[a]} - members:
             x0, x1, y0, y1 = self.boxes[b]
             inside = x0 <= point[0] <= x1 and y0 <= point[1] <= y1
             if self.kept[b] and inside and self.chains[b].contains(point):
-                state ^= self.bits[b]
+                state = _cross(state, self.enter[b])
         return state
+
+    def _change(self, r: int) -> _State:
+        """The change in state crossing ring *r* from the left of its edges to their right."""
+        parity, count, bits = self.enter[r]
+        # A simple ring's inside lies left of its edges when it runs counterclockwise.
+        if count and _signed_area(self.rings[r]) > 0:
+            count = -count
+        return parity, count, bits
 
     def _groups(self) -> tuple[list[list[int]], set[int]]:
         """Kept rings grouped by the links between them, and the rings with any link."""
@@ -798,15 +824,16 @@ class _EvenOdd:
                 # A ring that meets no other is a shell or a hole whole, or bounds nothing.
                 (r,) = members
                 ring, state = self.rings[r], self._outside(self.rings[r][0], {r})
-                if _filled(state) != _filled(state ^ self.bits[r]):
+                if _filled(state) != _filled(inside := _cross(state, self.enter[r])):
                     ccw = _signed_area(ring) > 0
-                    if _filled(state ^ self.bits[r]):
+                    if _filled(inside):
                         shells.append((ring if ccw else ring[::-1], self.chains[r]))
                     else:
                         holes.append(ring[::-1] if ccw else ring)
                 continue
             paths = [
-                (_noded(self.rings[r], r, self.contacts, self.kept), self.bits[r]) for r in members
+                (_noded(self.rings[r], r, self.contacts, self.kept), self._change(r))
+                for r in members
             ]
             low = min(p for pts, _ in paths for p in pts)
             for loop in _faces(paths, self._outside([low[0], low[1]], set(members))):
