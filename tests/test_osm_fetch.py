@@ -336,7 +336,13 @@ class TestInvalidCoordinates:
 def test_server_secrets_stay_out_of_errors_and_logs():
     secret = "https://user:hunter2@osm.example/api/interpreter?key=hunter2"
     answers = iter([httpx2.Response(200, json={"error": "banned"}), httpx2.Response(400)])
-    clients = {secret: httpx2.Client(transport=httpx2.MockTransport(lambda _r: next(answers)))}
+
+    def handler(req: httpx2.Request) -> httpx2.Response:
+        if req.url.path.endswith("/status"):
+            return httpx2.Response(200, text="Rate limit: 0")
+        return next(answers)
+
+    clients = {secret: httpx2.Client(transport=httpx2.MockTransport(handler))}
     with (
         patch.dict("tiny_osm._transport._CLIENTS", clients),
         patch("tiny_osm._transport.time.sleep"),

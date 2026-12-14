@@ -108,6 +108,32 @@ def test_undecodable_429_from_status_starts_the_cooldown(monkeypatch):
     assert _transport._cooldown_left(_MIRROR) > 0
 
 
+@pytest.mark.parametrize(
+    ("server", "status"),
+    [
+        ("https://h.example/api/interpreter?key=abc", "https://h.example/api/status?key=abc"),
+        (
+            "https://h.example/api/interpreter?key=/interpreter",
+            "https://h.example/api/status?key=/interpreter",
+        ),
+        ("https://h.example/api/other?key=/interpreter", None),
+    ],
+)
+def test_status_url_keeps_the_query(server, status):
+    asked: list[str] = []
+
+    def handler(req: httpx2.Request) -> httpx2.Response:
+        asked.append(str(req.url))
+        return httpx2.Response(200, text="Rate limit: 0")
+
+    with patch.dict(
+        "tiny_osm._transport._CLIENTS",
+        {server: httpx2.Client(transport=httpx2.MockTransport(handler))},
+    ):
+        _transport._overpass_pause(server, set())
+    assert asked == ([] if status is None else [status])
+
+
 def _mock_status(text: str) -> MagicMock:
     """Return a mock httpx2.Response whose .text == text."""
     m = MagicMock(spec=httpx2.Response)

@@ -203,9 +203,10 @@ def _overpass_pause(mirror: str, refused: set[str]) -> httpx2.HTTPError | None:
     unreachable the function returns immediately so the query is attempted
     regardless; a 403 or 406 there adds *mirror* to *refused*. Returns the error that refused it.
     """
-    if not mirror.endswith("/interpreter"):
+    path, mark, query = mirror.partition("?")
+    if not path.endswith("/interpreter"):
         return None  # no known /status page for this URL
-    status_url = mirror.removesuffix("/interpreter") + "/status"
+    status_url = path.removesuffix("/interpreter") + "/status" + mark + query
 
     for _ in range(_STATUS_POLL_MAX):
         try:
