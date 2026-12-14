@@ -415,3 +415,24 @@ def test_thin_triangle_at_osm_precision_keeps_its_area():
     feature = _relation_to_feature(_relation([("outer", triangle)]))
     assert feature is not None
     assert shape(feature["geometry"]).area == pytest.approx(Polygon(triangle).area, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    "ring",
+    [
+        [
+            (-35.7090207, -17.1427604),
+            (43.501218, 62.0674782),
+            (43.5012181, 62.0674783),
+            (-35.7090206, -17.1427603),
+        ],
+        [(-7, -14), (4, -3.0000001), (4.0000001, -3), (-6.9999999, -13.9999999)],
+    ],
+    ids=["parallel", "lines meet outside"],
+)
+def test_nearly_parallel_edges_that_never_cross_stay_whole(ring):
+    feature = _relation_to_feature(_relation([("outer", _close(ring))]))
+    assert feature is not None
+    got = shape(feature["geometry"])
+    assert got.is_valid, shapely.is_valid_reason(got)
+    assert got.area == pytest.approx(Polygon(ring).area, rel=1e-6)

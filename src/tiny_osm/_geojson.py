@@ -529,10 +529,14 @@ def _crossing(
     c3 = vx * (p1[1] - q1[1]) - vy * (p1[0] - q1[0])
     c4 = vx * (p2[1] - q1[1]) - vy * (p2[0] - q1[0])
     if (c1 < 0 < c2 or c2 < 0 < c1) and (c3 < 0 < c4 or c4 < 0 < c3):
+        # The float tests can call nearly parallel segments crossing; exact ones decide.
         (ax, ay), (bx, by), (cx, cy), (dx, dy) = (map(Fraction, p) for p in (p1, p2, q1, q2))
         ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
-        t = (vx * (cy - ay) - vy * (cx - ax)) / (vx * uy - vy * ux)
-        return [float(ax + t * ux), float(ay + t * uy)]
+        if den := vx * uy - vy * ux:
+            t = (vx * (cy - ay) - vy * (cx - ax)) / den
+            s = (ux * (cy - ay) - uy * (cx - ax)) / den
+            if 0 < t < 1 and 0 < s < 1:
+                return [float(ax + t * ux), float(ay + t * uy)]
     return None
 
 
