@@ -48,11 +48,13 @@ def _relation(members: list[tuple[str, _Coords]]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# The reference: even-odd fill of the outers and the held inners, clipped to the outers
+# The reference: even-odd fill of the outers and the held inners, clipped to the outer cover
 # ---------------------------------------------------------------------------
 
+_Grid = list[tuple[int, int]]
 
-def _area(ring: list[tuple[int, int]]) -> Any:
+
+def _area(ring: _Grid) -> Any:
     """The area a ring bounds, without the edges that a spike or fold leaves over."""
     parts = shapely.get_parts(shapely.make_valid(Polygon(ring)))
     return shapely.union_all([p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")])
@@ -60,19 +62,60 @@ def _area(ring: list[tuple[int, int]]) -> Any:
 
 def _rings_by_role(
     relation: dict[str, Any],
-) -> tuple[list[Polygon], list[tuple[Polygon, list[tuple[int, int]]]]]:
-    """The outer areas, and the inner areas with their rings, in grid units."""
-    ways: dict[str, list[list[tuple[int, int]]]] = {"outer": [], "inner": []}
+) -> tuple[list[tuple[Polygon, _Grid]], list[tuple[Polygon, _Grid]]]:
+    """The outer and the inner areas with their rings, in grid units."""
+    ways: dict[str, list[_Grid]] = {"outer": [], "inner": []}
     for member in relation["members"]:
         way = _grid_way(_coords_from_geometry(member["geometry"]))
         ways[member["role"] or "outer"].append(way)
-    rings = {role: _assemble_rings(role_ways) for role, role_ways in ways.items()}
-    outers = [_area(r) for r in rings["outer"]]
-    inners = [(_area(r), r) for r in rings["inner"]]
-    return [p for p in outers if not p.is_empty], [(p, r) for p, r in inners if not p.is_empty]
+
+    def areas(role: str) -> list[tuple[Polygon, _Grid]]:
+        pairs = [(_area(r), r) for r in _assemble_rings(ways[role])]
+        return [(p, r) for p, r in pairs if not p.is_empty]
+
+    return areas("outer"), areas("inner")
 
 
-def _holders(inners: list[list[tuple[int, int]]], outers: list[Polygon]) -> list[list[int]]:
+def _shared_graph(rings: list[_Grid]) -> dict[Any, set[Any]]:
+    """The graph of the rings and the vertices that rings share."""
+    at: dict[tuple[int, int], set[int]] = {}
+    for i, ring in enumerate(rings):
+        for p in ring:
+            at.setdefault(p, set()).add(i)
+    graph: dict[Any, set[Any]] = {i: set() for i in range(len(rings))}
+    for p, rs in at.items():
+        if len(rs) > 1:
+            graph[p] = set(rs)
+            for r in rs:
+                graph[r].add(p)
+    return graph
+
+
+def _reach(graph: dict[Any, set[Any]], start: int, cut: Any) -> set[Any]:
+    seen, todo = {start}, [start]
+    while todo:
+        for w in graph[todo.pop()] - seen - {cut}:
+            seen.add(w)
+            todo.append(w)
+    return seen
+
+
+def _blocks(rings: list[_Grid]) -> list[list[int]]:
+    """Indices of *rings*, grouped into blocks: rings that no single vertex or ring separates."""
+    graph = _shared_graph(rings)
+    group = list(range(len(rings)))
+    for a in range(len(rings)):
+        near = _reach(graph, a, None)
+        for b in range(a + 1, len(rings)):
+            if b in near and all(b in _reach(graph, a, x) for x in near - {a, b}):
+                group = [group[a] if g == group[b] else g for g in group]
+    groups: dict[int, list[int]] = {}
+    for i, g in enumerate(group):
+        groups.setdefault(g, []).append(i)
+    return list(groups.values())
+
+
+def _holders(inners: list[_Grid], outers: list[Polygon]) -> list[list[int]]:
     """For each inner ring, the outers that none of its vertices lies strictly outside."""
     tree = shapely.STRtree(outers)
     return [
@@ -97,25 +140,34 @@ def _even_odd(polygons: list[Polygon]) -> Any:
 
 
 def _reference(relation: dict[str, Any]) -> Any:
-    outers, inners = _rings_by_role(relation)
-    if not outers:
+    outer_pairs, inners = _rings_by_role(relation)
+    if not outer_pairs:
         return None
-    holders = _holders([r for _, r in inners], outers)
-    kept = [(p, h) for (p, _), h in zip(inners, holders, strict=True) if h]
+    outers = [p for p, _ in outer_pairs]
+    # Each block of outer rings covers its points of odd parity.
+    groups = _blocks([r for _, r in outer_pairs])
+    cover = shapely.union_all([_even_odd([outers[i] for i in group]) for group in groups])
+    lines = shapely.union_all([LineString(r) for _, r in outer_pairs])
+
+    def held(group: list[int]) -> bool:
+        points = [Point(p) for i in group for p in inners[i][1]]
+        return all(cover.covers(p) or lines.intersects(p) for p in points)
+
+    kept = [inners[i] for g in _blocks([r for _, r in inners]) if held(g) for i in g]
     fill = None
     every = outers + [p for p, _ in kept]
-    if all(p.geom_type == "Polygon" and not p.interiors for p in every) and all(
-        len(h) == 1 for _, h in kept
-    ):
-        holes: list[list[Any]] = [[] for _ in outers]
-        for p, h in kept:
-            holes[h[0]].append(p.exterior)
-        direct = MultiPolygon(
-            [Polygon(o.exterior, hs) for o, hs in zip(outers, holes, strict=True)]
-        )
-        fill = direct if direct.is_valid else None
+    if all(p.geom_type == "Polygon" and not p.interiors for p in every):
+        holders = _holders([r for _, r in kept], outers)
+        if all(len(h) == 1 for h in holders):
+            holes: list[list[Any]] = [[] for _ in outers]
+            for (p, _), h in zip(kept, holders, strict=True):
+                holes[h[0]].append(p.exterior)
+            direct = MultiPolygon(
+                [Polygon(o.exterior, hs) for o, hs in zip(outers, holes, strict=True)]
+            )
+            fill = direct if direct.is_valid else None
     if fill is None:
-        fill = shapely.make_valid(shapely.intersection(_even_odd(every), shapely.union_all(outers)))
+        fill = shapely.make_valid(shapely.intersection(_even_odd(every), cover))
     parts = [
         q
         for part in shapely.get_parts(fill)
@@ -566,21 +618,48 @@ def test_knife_edge_in_every_order_start_and_direction(outers, inners, area, par
         assert twice / 2 / _UNITS == pytest.approx(area, rel=1e-9)
 
 
-def test_ways_that_stitch_more_than_one_way_match_the_reference_in_every_order():
-    """Member order picks how open ways pair into rings, and so which inners are held (D-03)."""
+def _same_fill(variants: list[list[tuple[str, _Coords]]]) -> Any:
+    """The one fill that every variant of a relation gives, checked against the reference."""
+    fills = [_check(relation, _reference(relation)) for relation in map(_relation, variants)]
+    assert all(f.equals(fills[0]) for f in fills)
+    return fills[0]
+
+
+def test_fill_does_not_depend_on_how_inner_ways_stitch():
+    """Open inner ways pair into rings three ways, in every member order (D-03)."""
     outers = [
         _close([(0, 0), (5, 5), (10, 0), (5, 2)]),
         _close([(0, 0), (5, -5), (10, 0), (5, -2)]),
     ]
-    areas = set()
-    for inners in permutations([[(0, 0), (5, y), (10, 0)] for y in (4, 3, -3, -4)]):
-        relation = _relation([("outer", r) for r in outers] + [("inner", w) for w in inners])
-        areas.add(round(_check(relation, _reference(relation)).area / _UNITS, 9))
-    assert areas == {20, 30}
+    paths = [[(0, 0), (5, y), (10, 0)] for y in (4, 3, -3, -4)]
+    shells = [("outer", r) for r in outers]
+    variants = [shells + [("inner", w) for w in order] for order in permutations(paths)]
+    for pairs in [((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2))]:
+        rings = [paths[a] + paths[b][::-1][1:] for a, b in pairs]
+        variants.append(shells + [("inner", r) for r in rings])
+    assert _same_fill(variants).area == 20 * _UNITS
+
+
+def test_fill_does_not_depend_on_how_outer_ways_stitch():
+    """Two copies of each half of a square cancel, however they pair into rings (D-03)."""
     halves = [[(0, 0), (4, 0), (4, 4)], [(0, 0), (0, 4), (4, 4)]] * 2
-    for order in permutations(halves):
-        relation = _relation([("outer", w) for w in order] + [("inner", _square(1, 3))])
-        _check(relation, _reference(relation))
+    island = [("inner", _square(1, 3))]
+    variants = [[("outer", w) for w in order] + island for order in permutations(halves)]
+    for a, b in [(0, 1), (0, 2)]:
+        rings = [halves[a] + halves[b][::-1][1:]] * 2
+        variants.append([("outer", r) for r in rings] + island)
+    assert _same_fill(variants).is_empty
+    # Three darts around a gap, as darts or as two cycles through their tips, and a hole in it.
+    a, b, c = (0, 0), (8, 0), (4, 6)
+    tips = [[a, (4, -4), b, (4, -1)], [b, (10, 5), c, (5, 2)], [c, (-2, 5), a, (3, 2)]]
+    gap = [("inner", _close([(4, -1), (5, 2), (3, 2)]))]
+    darts = [[("outer", _close(t)) for t in tips] + gap]
+    cycles = [
+        _close([p for t in tips for p in t[:2]]),
+        _close([p for t in tips[::-1] for p in t[2:]]),
+    ]
+    darts.append([("outer", r) for r in cycles] + gap)
+    assert _same_fill(darts).area == 54 * _UNITS
 
 
 @pytest.mark.parametrize(
