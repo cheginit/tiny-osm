@@ -857,3 +857,17 @@ def test_hole_on_a_dense_horizontal_shell_edge_cuts_in_linear_time():
     assert time.perf_counter() - start < 1.0
     assert feature is not None
     assert len(feature["geometry"]["coordinates"]) == 1
+
+
+def test_many_ways_at_one_endpoint_stitch_in_linear_time():
+    """16,000 rings that each pass through (0, 0) as two open ways stay fast."""
+    import time
+
+    ways = []
+    for i in range(16000):
+        q = [i + 1.0, 1.0]
+        ways += [[q, [i + 0.5, 2.0], [0.0, 0.0]], [[0.0, 0.0], [i + 0.5, 0.5], q]]
+    start = time.perf_counter()
+    rings, _ = _assemble_rings(ways)
+    assert time.perf_counter() - start < 1.0
+    assert len(rings) == 16000
