@@ -1234,6 +1234,29 @@ def test_holes_inside_a_jagged_shell_place_in_linear_time():
     _grows_linearly(run, 8000)
 
 
+def test_crossing_inner_rings_inside_a_jagged_shell_check_it_in_linear_time():
+    """1,600 pairs of crossing inner rings under a zigzag top of 8,000 edges stay linear."""
+
+    def run(n: int) -> float:
+        s = 1e-4
+        top = [((5 * n - i) * s, (10 + i % 2) * s) for i in range(5 * n + 1)]
+        members = [_member("outer", [(0.0, 0.0), (5 * n * s, 0.0), *top, (0.0, 0.0)])]
+        for i in range(n):
+            x = 5 * i * s
+            for k, (x0, y0) in enumerate([(x + s, s), (x + 2 * s, 2 * s)]):
+                ring = [(x0, y0), (x0 + 2 * s, y0), (x0 + 2 * s, y0 + 2 * s), (x0, y0 + 2 * s)]
+                members.append(_member("inner", [*ring, ring[0]], ref=2 * i + k + 1))
+        rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
+        start = time.perf_counter()
+        feature = _relation_to_feature(rel)
+        elapsed = time.perf_counter() - start
+        assert feature is not None
+        assert len(feature["geometry"]["coordinates"]) > n
+        return elapsed
+
+    _grows_linearly(run, 1600)
+
+
 @pytest.mark.parametrize(
     ("shells", "n", "parts"),
     [
