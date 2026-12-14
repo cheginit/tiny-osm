@@ -251,10 +251,15 @@ class _OpenWays:
         self.ways = ways
         self.alive = [True] * len(ways)
         self.first = 0
+        # Ids run last to first, so stitched ways pop off the end.
         self.at: dict[tuple[float, float], list[int]] = defaultdict(list)
-        for i, way in enumerate(ways):
-            self.at[_endpoint(way[0])].append(i)
-            self.at[_endpoint(way[-1])].append(i)
+        self.between: dict[tuple[tuple[float, float], tuple[float, float]], list[int]]
+        self.between = defaultdict(list)
+        for i in reversed(range(len(ways))):
+            a, b = _endpoint(ways[i][0]), _endpoint(ways[i][-1])
+            self.at[a].append(i)
+            self.at[b].append(i)
+            self.between[min(a, b), max(a, b)].append(i)
 
     def pop_first(self) -> _Ring | None:
         while self.first < len(self.ways) and not self.alive[self.first]:
@@ -265,22 +270,18 @@ class _OpenWays:
         self.alive[i] = False
         return self.ways[i]
 
-    def touching(self, point: list[float]) -> list[int]:
-        ids = self.at.get(_endpoint(point), [])
-        ids[:] = [i for i in ids if self.alive[i]]  # drop stitched ways for later lookups
-        return ids
+    def _first_alive(self, ids: list[int] | None) -> int | None:
+        while ids and not self.alive[ids[-1]]:
+            ids.pop()
+        return ids[-1] if ids else None
 
     def next_for(self, head: list[float], tail: list[float]) -> int | None:
         """The way to join: one that closes the chain, else one at its tail, else its head."""
-        at_tail = self.touching(tail)
-        for i in at_tail:
-            way = self.ways[i]
-            if (way[-1] if way[0] == tail else way[0]) == head:
+        h, t = _endpoint(head), _endpoint(tail)
+        for ids in (self.between.get((min(h, t), max(h, t))), self.at.get(t), self.at.get(h)):
+            if (i := self._first_alive(ids)) is not None:
                 return i
-        if at_tail:
-            return at_tail[0]
-        at_head = self.touching(head)
-        return at_head[0] if at_head else None
+        return None
 
 
 class _Edges:
