@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from itertools import pairwise, permutations
 from typing import TYPE_CHECKING
@@ -1154,5 +1155,32 @@ def test_holes_inside_a_jagged_shell_place_in_linear_time():
         polygons, elapsed = _timed([shell], holes)
         assert len(polygons[0]) == n
         return elapsed
+
+    _grows_linearly(run, 8000)
+
+
+def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
+    """8,000 shells in a strip, each sharing an edge with the next, pass the fill constant state."""
+    from tiny_osm import _geojson
+
+    faces = _geojson._faces
+
+    def run(n: int) -> float:
+        sizes: list[int] = []
+
+        def recorded(paths: list, outside: object) -> list:
+            for state in [outside, *(s for _, s in paths)]:
+                parts = state if isinstance(state, tuple) else ()
+                sizes.append(sys.getsizeof(state) + sum(map(sys.getsizeof, parts)))
+            return faces(paths, outside)
+
+        monkeypatch.setattr(_geojson, "_faces", recorded)
+        s = 1e-4
+        shells = [
+            [(i * s, 0.0), ((i + 1) * s, 0.0), ((i + 1) * s, 1.0), (i * s, 1.0)] for i in range(n)
+        ]
+        polygons, _ = _timed([[*r, r[0]] for r in shells], [])
+        assert len(polygons) == 1
+        return sum(sizes) / 1e6
 
     _grows_linearly(run, 8000)
