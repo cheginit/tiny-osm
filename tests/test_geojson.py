@@ -797,6 +797,17 @@ def test_hole_vertex_beside_a_sloping_shell_edge_stays_a_hole():
     assert len(feature["geometry"]["coordinates"]) == 2
 
 
+def test_hole_on_a_sloping_shell_edge_becomes_a_notch():
+    # (0.03, 0.07) and (0.06, 0.14) lie on the edge to (0.3, 0.7) only up to rounding.
+    outer = _member("outer", [(0, 0), (0.3, 0), (0.3, 0.7), (0, 0)])
+    inner = _member("inner", [(0.03, 0.07), (0.06, 0.14), (0.06, 0.07), (0.03, 0.07)], ref=1)
+    rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": [outer, inner]}
+    feature = _relation_to_feature(rel)
+    assert feature is not None
+    (ring,) = feature["geometry"]["coordinates"]
+    assert _signed_area(ring) == pytest.approx(0.105 - 0.00105)
+
+
 def test_large_relation_assembles_in_linear_time():
     """A detailed lake with an island, split into two-point members, stays fast."""
     import math

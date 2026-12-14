@@ -311,12 +311,14 @@ class _Edges:
         x, y = point
         if not self.xmin <= x <= self.xmax:
             return []  # exact: a point on an edge lies between its endpoints
+        # A point computed on a sloping edge rounds to within a few ulps of it.
         return [
             k
             for x0, y0, x1, y1, k in self._nearby(y)
-            if (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
-            and min(x0, x1) <= x <= max(x0, x1)
+            if min(x0, x1) <= x <= max(x0, x1)
             and min(y0, y1) <= y <= max(y0, y1)
+            and abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
+            <= (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50
         ]
 
     def touches(self, point: list[float]) -> bool:
