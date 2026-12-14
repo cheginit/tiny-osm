@@ -1283,13 +1283,13 @@ def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_
     return pts
 
 
-def _node(ways: list[_Ring], outers: int) -> tuple[list[_Ring], set[_Point], bool]:
+def _node(ways: list[_Ring], outers: int) -> tuple[list[_Ring], bool]:
     """Split each of *ways* at the vertices of its role's ways that lie inside its edges.
 
     The first *outers* ways are outer and the rest inner.  Edges that cross stay whole for
-    the fill to handle.  Also returns the inner vertices that lie on an outer way, and
-    whether no edges cross and no vertex lies inside an edge of the other role, so the
-    rings stitched from the noded ways meet only at shared vertices.
+    the fill to handle.  Also returns whether no edges cross and no vertex lies inside an
+    edge of the other role, so the rings stitched from the noded ways meet only at shared
+    vertices.
     """
     chains = [_Chains(way) for way in ways]
     everyone = range(len(ways))
@@ -1307,8 +1307,7 @@ def _node(ways: list[_Ring], outers: int) -> tuple[list[_Ring], set[_Point], boo
         apart = apart and all(outer[w] == outer[source] for _, source in points)
         if noded[w] is ways[w]:
             noded[w] = _noded(ways[w], w, contacts, outer if outer[w] else inner)
-    on: set[_Point] = set().union(*(contacts.on.get(w, ()) for w in everyone if inner[w]))
-    return noded, on, apart
+    return noded, apart
 
 
 def _over(edge: _Segment, rings: list[_Ring], shells: int, around: list[int | None]) -> int | None:
@@ -1399,8 +1398,7 @@ class _EvenOdd:
 
     The outer rings cover the points inside an odd number of the rings of one block of
     outer rings.  The inner rings of a block are held together when each of their vertices
-    lies on an outer way or in the outer cover, and dropped together otherwise; *on* holds
-    the inner vertices on an outer way, by default those on an outer ring.  The fill
+    lies on an outer ring or in the outer cover, and dropped together otherwise.  The fill
     is clipped to the outer cover.  Neither choice depends on how the ways stitch, since
     every ring of every stitching lies in one block (see `_blocks`).
     """
@@ -1485,15 +1483,13 @@ class _EvenOdd:
 
     def _held(self, roots: list[int]) -> list[bool]:
         """Whether each inner ring's block lies in the outer cover, by its vertices."""
-        n, on = self.outers, self.on
-        # Only the vertices of an inner ring that touches an outer way can lie apart.
+        n, on = self.outers, self.contacts.on
+        # Only the vertices of an inner ring that touches an outer ring can lie apart.
         touching = {b for a, b in self.contacts.links if a < n <= b}
         touching.update(r for rs in self.contacts.meets.values() if min(rs) < n for r in rs)
         tested = {
-            i: [p for p in ring if p not in on]
-            if i in touching or not on.isdisjoint(ring)
-            else ring[:1]
-            for i, ring in enumerate(self.rings[n:], n)
+            i: [p for p in self.rings[i] if p not in on[i]] if i in touching else self.rings[i][:1]
+            for i in range(n, len(self.rings))
         }
         held: dict[int, bool] = {}
         if self.swept:
@@ -1512,7 +1508,6 @@ class _EvenOdd:
         outers: list[_Ring],
         inners: list[_Ring],
         relation_id: int,
-        on: set[_Point] | None = None,
         *,
         noded: bool = True,
         apart: bool = False,
@@ -1532,9 +1527,6 @@ class _EvenOdd:
         )
         if self.renode:
             return
-        if on is None:
-            on = set().union(*(self.contacts.on.get(i, ()) for i in range(n, len(rings))))
-        self.on = on
         # The blocks of the outer rings and of the inner rings.
         shared: list[list[int]] = []
         for m in self.contacts.meets.values():
@@ -1672,10 +1664,10 @@ def _relation_fill(relation: dict[str, Any]) -> _EvenOdd | None:
         if not fill.renode:
             return fill
     n = len(outer_ways)
-    noded, on, apart = _node([*outer_ways, *inner_ways], n)
+    noded, apart = _node([*outer_ways, *inner_ways], n)
     outers = _assemble_rings(noded[:n], relation["id"], "outer")
     inners = _assemble_rings(noded[n:], relation["id"], "inner")
-    return _EvenOdd(outers, inners, relation["id"], on, apart=apart) if outers else None
+    return _EvenOdd(outers, inners, relation["id"], apart=apart) if outers else None
 
 
 def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
