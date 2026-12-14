@@ -294,7 +294,7 @@ def json_error(data: Any) -> str | None:
     if not isinstance(data, dict):
         return f"answer is a JSON {type(data).__name__}, not an object"
     if "error" in data:
-        return str(data["error"])
+        return str(data["error"]).strip() or "answer reports an error with no message"
     remark = str(data.get("remark", ""))
     if remark.startswith("runtime error"):
         return remark
