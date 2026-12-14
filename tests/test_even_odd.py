@@ -1025,6 +1025,19 @@ def test_doubled_path_fills_alike_however_its_ways_split():
     _one_output([whole, *_stitch_variants(split)], 6)
 
 
+@pytest.mark.parametrize(
+    "spur", [[(0, 0), (-1, 0), (0, 0)], [(0, 0), (-1, 0), (-2, 0), (-1, 0), (0, 0)]]
+)
+def test_way_out_and_back_cancels_like_two_copies(spur):
+    """A way that runs out and back fills as two ways with its halves do."""
+    a, b, c = (2, 0), (2, 2), (0, 0)
+    sides = [("outer", [a, c, (0, 2), b]), ("outer", [a, b]), ("outer", [a, (5, 0), (5, 2), b])]
+    members = [*sides, ("outer", spur)]
+    half = len(spur) // 2
+    copies = [*sides, ("outer", spur[: half + 1]), ("outer", spur[half:])]
+    _one_output([*_stitch_variants(members), copies], 6)
+
+
 def _straight_run(ring: _Coords, k: int) -> _Coords:
     """The longest stretch of *ring* from vertex *k* along one axis."""
     for axis in (0, 1):
