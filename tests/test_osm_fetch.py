@@ -348,9 +348,18 @@ def test_failed_fetch_leaves_no_frame_behind(status):
         return httpx2.Response(200, json={"elements": nodes})
 
     clients = {_MIRROR: httpx2.Client(transport=httpx2.MockTransport(handler))}
+    codes = {fetch_one_query.__code__, tiny_osm.fetch.__code__}
+
+    def live_frames() -> set[int]:
+        return {
+            id(o) for o in gc.get_objects() if isinstance(o, types.FrameType) and o.f_code in codes
+        }
+
     gc.collect()
     gc.disable()
     try:
+        # Earlier tests may keep their own frames alive through stored exceptions.
+        before = live_frames()
         with (
             patch.dict("tiny_osm._transport._CLIENTS", clients),
             patch("tiny_osm._transport.time.sleep"),
@@ -359,13 +368,10 @@ def test_failed_fetch_leaves_no_frame_behind(status):
             tiny_osm.fetch(
                 -97.01, 30.99, -96.99, 31.01, ['["first"]', '["second"]'], servers=[_MIRROR]
             )
-        codes = {fetch_one_query.__code__, tiny_osm.fetch.__code__}
-        frames = [
-            o for o in gc.get_objects() if isinstance(o, types.FrameType) and o.f_code in codes
-        ]
+        left = live_frames() - before
     finally:
         gc.enable()
-    assert frames == []
+    assert left == set()
 
 
 @pytest.mark.parametrize("name", ["fetch", "configure_logger"])

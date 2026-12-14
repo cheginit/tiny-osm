@@ -54,19 +54,24 @@ def test_failover_success_leaves_no_frame_behind():
             transport=httpx2.MockTransport(lambda _r: httpx2.Response(200, json={"elements": []}))
         ),
     }
+
+    def live_frames() -> set[int]:
+        code = fetch_one_query.__code__
+        return {
+            id(o) for o in gc.get_objects() if isinstance(o, types.FrameType) and o.f_code is code
+        }
+
     gc.collect()
     gc.disable()
     try:
+        # Earlier tests may keep their own frames alive through stored exceptions.
+        before = live_frames()
         with patch.dict("tiny_osm._transport._CLIENTS", clients):
             assert fetch_one_query("q", [_MIRROR, backup]) == {"elements": []}
-        frames = [
-            o
-            for o in gc.get_objects()
-            if isinstance(o, types.FrameType) and o.f_code is fetch_one_query.__code__
-        ]
+        left = live_frames() - before
     finally:
         gc.enable()
-    assert frames == []
+    assert left == set()
 
 
 @pytest.mark.parametrize("port", [0, 65536])
