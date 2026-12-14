@@ -492,15 +492,17 @@ class _Chains:
                 kind, start = (x1 > x0, y1 > y0), k
         self._add(ring, start, len(ring) - 1, rising=kind[0])
         self.spans: _Spans | None = None
+        self.scans = 0
 
     def contains(self, point: list[float]) -> bool:
         """Ray-casting point-in-ring test, for a point off the ring."""
-        if self.spans is None:
+        x, y = point[0], point[1]
+        self.scans += 1
+        if self.spans is None and self.scans > 8:  # the tree pays off over many points
             spans = [(c[0][0][0], c[0][-1][0], i) for i, c in enumerate(self.chains)]
             self.spans = _Spans([s for s in spans if s[0] < s[1]])  # vertical ones never count
-        x, y = point[0], point[1]
         inside = False
-        for i in self.spans.holding(x):
+        for i in range(len(self.chains)) if self.spans is None else self.spans.holding(x):
             pts = self.chains[i][0]
             if pts[0][0] <= x < pts[-1][0]:
                 k = bisect_right(pts, x, key=lambda p: p[0]) - 1
