@@ -318,6 +318,10 @@ class TestInvalidCoordinates:
         (feature,) = self._fetch([relation(bad), relation(ring)])["features"]
         assert feature["geometry"]["type"] == "Polygon"
 
+    def test_osm_nodes_tag_never_shows(self):
+        node = {"type": "node", "id": 2, "lat": 31.0, "lon": -97.0, "tags": {"osm_nodes": "x"}}
+        assert "osm_nodes" not in self._fetch([node])["features"][0]["properties"]
+
 
 @pytest.mark.parametrize("status", [400, 504])
 def test_failed_fetch_leaves_no_frame_behind(status):
