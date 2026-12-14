@@ -34,7 +34,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from functools import cmp_to_key, partial
 from heapq import heappop, heappush
-from itertools import pairwise, takewhile
+from itertools import islice, pairwise, takewhile
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
@@ -717,6 +717,21 @@ class _Chains:
             return False
         (cx, cy), (dx, dy) = self.kinds[c], self.kinds[d]
         return (cx and dx) or (cy and dy)
+
+    def holds(self, point: _Point) -> bool:
+        """Whether *point* lies on the ring."""
+        x, y = point
+        for pts, _, _ in self.chains:
+            (x0, y0), (x1, y1) = pts[0], pts[-1]
+            if x0 <= x <= x1 and min(y0, y1) <= y <= max(y0, y1):
+                edges = pairwise(
+                    islice(pts, max(bisect_left(pts, x, key=lambda p: p[0]) - 1, 0), None)
+                )
+                if any(
+                    _on_segment(point, a, b) for a, b in takewhile(lambda e: e[0][0] <= x, edges)
+                ):
+                    return True
+        return False
 
     def contains(self, point: _Point, scale: int = 1) -> bool:
         """Ray-casting test for the point *point* / *scale*, off the ring."""
@@ -1520,7 +1535,9 @@ class _EvenOdd:
         touching.update(r for rs in meets.values() if min(rs) < n for r in rs)
         crossed: dict[int, set[_Point]] = defaultdict(set)
         for e, f, point, _ in self.contacts.crossings:
-            if e[0] >= n <= f[0]:
+            # No vertex lies at a crossing, so the contact search cannot place it on an outer ring.
+            outers = (o for o in self.partners[e[0]] if o < n)
+            if e[0] >= n <= f[0] and not any(self.chains[o].holds(point) for o in outers):
                 crossed[e[0]].add(point)
                 crossed[f[0]].add(point)
         tested = {

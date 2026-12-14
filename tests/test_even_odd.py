@@ -1174,3 +1174,10 @@ def test_outer_crossing_joins_a_block_with_or_without_a_vertex(dense):
     via = [[(4, 2)], [(2, 4)]] if dense else [[], []]
     paths = [("outer", [(4, 0), *via[0], (4, 4)]), ("outer", [(0, 4), *via[1], (4, 4)])]
     _one_output([[*squares, *paths, *paths], squares], 24)
+
+
+def test_inner_crossing_on_the_outer_ring_holds_with_or_without_a_vertex():
+    """The inner rings cross at (2, 4), on the notch's edge, which a doubled path makes a vertex."""
+    rings = [("outer", _DEEP_NOTCH), ("inner", _ACROSS_NOTCH), ("inner", _box(1.5, 3, 2, 5))]
+    path = ("inner", [(1, 4), (2, 4), (5, 4)])
+    _one_output([rings, [*rings, path, path]], 20)
