@@ -74,6 +74,9 @@ parks = tiny_osm.fetch(*bbox, osm_filter='["leisure"="park"]')
 # Point-mapped features need include_nodes=True; tagged nodes become Points
 restaurants = tiny_osm.fetch(*bbox, osm_filter='["amenity"="restaurant"]', include_nodes=True)
 
+# Node ids per way (properties["osm_nodes"]), to join a network at shared nodes
+highways = tiny_osm.fetch(*bbox, osm_filter=tiny_osm.OSMFilters.HIGHWAY, include_node_ids=True)
+
 # OSM as it stood on a date, for results that do not change between runs
 highways_2020 = tiny_osm.fetch(*bbox, osm_filter=tiny_osm.OSMFilters.HIGHWAY, date="2020-01-01")
 

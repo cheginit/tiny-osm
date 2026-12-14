@@ -180,7 +180,7 @@ def _wound(rings: list[list[list[float]]]) -> list[list[list[float]]]:
     ]
 
 
-def _way_to_feature(way: dict[str, Any]) -> dict[str, Any] | None:
+def _way_geometry_feature(way: dict[str, Any]) -> dict[str, Any] | None:
     tags = way.get("tags") or {}
     geometry = way.get("geometry")
     if not geometry:
@@ -203,6 +203,13 @@ def _way_to_feature(way: dict[str, Any]) -> dict[str, Any] | None:
         {"type": "LineString", "coordinates": coords},
         tags,
     )
+
+
+def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str, Any] | None:
+    feature = _way_geometry_feature(way)
+    if feature is not None and node_ids and "nodes" in way:
+        feature["properties"]["osm_nodes"] = list(way["nodes"])
+    return feature
 
 
 # ---------------------------------------------------------------------------
@@ -581,13 +588,15 @@ def _incomplete_ways(element: dict[str, Any]) -> int:
     return sum(not geom or None in geom for geom in geometries)
 
 
-def _element_to_feature(element: dict[str, Any]) -> dict[str, Any] | None:
+def _element_to_feature(
+    element: dict[str, Any], *, node_ids: bool = False
+) -> dict[str, Any] | None:
     """Dispatch a single OSM element to its type-specific converter."""
     el_type = element.get("type")
     if el_type == "node":
         return _node_to_feature(element)
     if el_type == "way":
-        return _way_to_feature(element)
+        return _way_to_feature(element, node_ids=node_ids)
     if el_type == "relation":
         return _relation_to_feature(element)
     return None
@@ -598,10 +607,12 @@ class FeatureMerger:
 
     Elements are deduplicated by ``(type, id)`` across all responses, so the same way
     appearing in two tile responses is emitted once, at its first position. Each response
-    is converted as it is added, so the caller can drop it right away.
+    is converted as it is added, so the caller can drop it right away. With *node_ids*,
+    each way feature lists its node ids in ``osm_nodes``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, node_ids: bool = False) -> None:
+        self._node_ids = node_ids
         # Per element, the incomplete-way count and feature of its best copy so far, or
         # None while no copy converts.
         self._best: dict[tuple[str, int], tuple[int, dict[str, Any]] | None] = {}
@@ -619,7 +630,7 @@ class FeatureMerger:
             best = self._best.get(key)
             if best is not None and best[0] <= incomplete:
                 continue
-            if (feature := _element_to_feature(el)) is not None:
+            if (feature := _element_to_feature(el, node_ids=self._node_ids)) is not None:
                 self._best[key] = (incomplete, feature)
             else:
                 self._best.setdefault(key, None)

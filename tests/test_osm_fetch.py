@@ -190,6 +190,37 @@ class TestFetchAcrossTiles:
         assert ids == ["way/1", *(f"way/{10 + i}" for i in range(1, n + 1))]
         assert fc["features"][0]["geometry"]["type"] == "Polygon"
 
+    @pytest.mark.parametrize("node_ids", [False, True])
+    def test_include_node_ids_lists_way_nodes(self, node_ids):
+        geometry = [{"lat": 31.0, "lon": -97.0}, {"lat": 31.001, "lon": -97.0}]
+        way = {"type": "way", "id": 7, "nodes": [11, 12], "tags": {}, "geometry": geometry}
+        member = {"type": "way", "ref": 8, "role": "outer"}
+        ring = [(-97.0, 31.0), (-96.999, 31.0), (-96.999, 31.001), (-97.0, 31.0)]
+        member["geometry"] = [{"lon": x, "lat": y} for x, y in ring]
+        relation = {
+            "type": "relation",
+            "id": 9,
+            "tags": {"type": "multipolygon", "natural": "water"},
+            "members": [member],
+        }
+
+        def handler(_req: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, json={"elements": [way, relation]})
+
+        with self._clients(handler):
+            fc = tiny_osm.fetch(
+                -97.01,
+                30.99,
+                -96.99,
+                31.01,
+                '["highway"]',
+                servers=[_MIRROR],
+                include_node_ids=node_ids,
+            )
+        way_props, relation_props = (f["properties"] for f in fc["features"])
+        assert way_props.get("osm_nodes") == ([11, 12] if node_ids else None)
+        assert "osm_nodes" not in relation_props
+
     def test_server_failure_raises_overpass_error(self):
         with (
             self._clients(lambda _req: httpx2.Response(400)),
