@@ -1018,6 +1018,23 @@ def test_hole_touching_its_shell_at_points_splits_the_shell(holes):
 
 
 @pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_hole_with_vertices_inside_touching_its_shell_at_points_splits_it(order):
+    # (1, 1) lies inside the shell, on the hole's edge from (0, 2) to (2, 0).
+    members = [
+        _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)]),
+        _member("inner", [(2, 0), (4, 2), (2, 4)], ref=1),
+        _member("inner", [(2, 4), (0, 2), (1, 1), (2, 0)], ref=2),
+    ]
+    rel = {"type": "relation", "id": 23, "tags": {"type": "multipolygon"}}
+    feat = _relation_to_feature({**rel, "members": [members[i] for i in order]})
+    assert feat is not None
+    polygons = feat["geometry"]["coordinates"]
+    assert [len(p) for p in polygons] == [1, 1, 1, 1]
+    assert sorted(len(p[0]) for p in polygons) == [4, 4, 4, 5]
+    assert [_signed_area(p[0]) for p in polygons] == [2, 2, 2, 2]
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))))
 def test_hole_left_touching_a_cut_shell_at_points_splits_it(order):
     # The notch puts (2, 2) on the shell, so the first hole meets it at four points.
     members = [

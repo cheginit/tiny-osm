@@ -565,14 +565,14 @@ def _cut_shared_edges(
     *inner*'s), so a shared stretch cancels however the two ways split it.
     """
     if len(touching) < 2:
-        return None  # an edge on the shell needs two hole vertices on it
-    shell, on_shell = outer, len(touching) == len(inner) - 1
+        return None  # an edge on the shell, or a split, needs two hole vertices on it
     outer = _with_vertices(outer, touching)
     inner = _with_vertices(inner, outer[:-1])
     shared = {_edge(a, b) for a, b in pairwise(outer)} & {_edge(a, b) for a, b in pairwise(inner)}
-    if not shared:
-        # Every vertex on the shell and no edge: the hole meets it at points that split it.
-        return (_split_at_contacts(outer, inner) or [shell]) if on_shell else None
+    if not shared:  # the hole meets the shell at two or more points, which split it
+        if (pieces := _split_at_contacts(outer, inner)) is None:
+            logger.debug(f"a hole meeting its shell at {len(touching)} points could not split it")
+        return pieces
     segments = [
         [a, b] for ring in (outer, inner) for a, b in pairwise(ring) if _edge(a, b) not in shared
     ]
