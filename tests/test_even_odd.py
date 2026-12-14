@@ -745,3 +745,18 @@ def test_edges_on_one_decimal_line_cross_another_edge_at_one_point():
         [("outer", shear(_NOTCHED)), ("outer", shear(other)), ("inner", shear(hole))]
     )
     _check(relation, _reference(relation))
+
+
+def test_duplicate_member_ways_cancel_in_every_member_order():
+    """Ways given twice add nothing, however they would pair with each other."""
+    p, u, v, w = (0, 0), (1, 2), (2, 1), (-1, 2)
+    outer = ("outer", _close([(0, -1), (4, -1), (4, 4), (0, 4)]))
+    inners = [("inner", [p, u, v, p]), *[("inner", [p, u])] * 2, *[("inner", [p, w, u])] * 2]
+    areas = set()
+    for order in permutations(inners):
+        feature = _relation_to_feature(_relation([outer, *order]))
+        assert feature is not None
+        got = shape(feature["geometry"])
+        assert got.is_valid
+        areas.add(round(got.area, 9))
+    assert areas == {18.5}
