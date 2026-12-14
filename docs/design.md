@@ -264,8 +264,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     the query and the cache (D-16) do not change.
 - **Rejected:** adding `osm_nodes` always, which grows every feature by one integer per
     vertex for callers that never read it, the same reason D-14 keeps nodes opt in.
-- **Limits:** A way's node list follows its geometry, so the first id repeats at the end
-    of a closed way.
+- **Limits:** `osm_nodes[i]` is the node at the feature's coordinate `i`, so the first
+    id repeats at the end of a closed way and the list reverses with a Polygon ring that
+    RFC 7946 winding reverses. A way whose `nodes` is not a list of integers as long as
+    its geometry gets no `osm_nodes`.
 
 ## Lessons
 

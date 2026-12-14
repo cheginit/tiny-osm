@@ -210,8 +210,23 @@ def _way_geometry_feature(way: dict[str, Any]) -> dict[str, Any] | None:
 
 def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str, Any] | None:
     feature = _way_geometry_feature(way)
-    if feature is not None and node_ids and "nodes" in way:
-        feature["properties"]["osm_nodes"] = list(way["nodes"])
+    nodes = way.get("nodes")
+    if (
+        feature is None
+        or not node_ids
+        or not isinstance(nodes, list)
+        or len(nodes) != len(way["geometry"])  # pyright: ignore[reportUnknownArgumentType]
+        or not all(type(n) is int for n in nodes)  # pyright: ignore[reportUnknownVariableType]
+    ):
+        return feature
+    ids: list[int] = list(nodes)  # pyright: ignore[reportUnknownArgumentType]
+    geometry = feature["geometry"]
+    # Winding can reverse a Polygon's ring, and the ids follow its coordinates.
+    if geometry["type"] == "Polygon" and geometry["coordinates"][0] != _coords_from_geometry(
+        way["geometry"]
+    ):
+        ids.reverse()
+    feature["properties"]["osm_nodes"] = ids
     return feature
 
 
