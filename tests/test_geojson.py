@@ -1238,6 +1238,79 @@ def test_shells_whose_boxes_all_overlap_assemble_in_linear_time(shells, n, parts
     _grows_linearly(run, n)
 
 
+def test_blocks_match_a_sorted_list_through_splits_and_merges(monkeypatch):
+    """Random inserts, deletes, and neighbor queries on `_Blocks` agree with a sorted list."""
+    import operator
+    import random
+    from bisect import bisect_left
+    from functools import partial
+
+    from tiny_osm import _geojson
+
+    monkeypatch.setattr(_geojson, "_LOAD", 4)
+    rng = random.Random(7)
+    blocks: _geojson._Blocks[int] = _geojson._Blocks()
+    plain: list[int] = []
+    splits = merges = 0
+    for step in range(6000):
+        x = rng.randrange(500)
+        pos = blocks.find(partial(operator.le, x))
+        i = bisect_left(plain, x)
+        below, at = plain[i - 1] if i else None, plain[i] if i < len(plain) else None
+        assert (blocks.before(pos), next(blocks.walk(pos), None)) == (below, at)
+        count = len(blocks.blocks)
+        if rng.random() < (0.7 if step < 3000 else 0.3):
+            assert blocks.insert(pos, x) == (below, at)
+            plain.insert(i, x)
+        elif at is not None:
+            above = plain[i + 1] if i + 1 < len(plain) else None
+            assert blocks.pop(pos) == (below, above)
+            del plain[i]
+        assert [v for block in blocks.blocks for v in block] == plain
+        sizes = [len(block) for block in blocks.blocks]
+        assert max(sizes, default=0) <= 8
+        assert len(sizes) < 2 or min(sizes) >= 2
+        splits += len(sizes) > count
+        merges += len(sizes) < count
+    assert splits > 100
+    assert merges > 100
+
+
+def test_sweep_line_under_long_parallel_strips_shifts_linearly(monkeypatch):
+    """8,192 parallel strips whose 16,384 sloped edges all stay on the sweep line together."""
+    from tiny_osm import _geojson
+
+    bisect_left = _geojson.bisect_left
+
+    def run(n: int) -> float:
+        shifted = 0
+
+        def counted(items: list, x: object, *, key: Callable) -> int:
+            # An insert or delete at the bisection point shifts every item past it.
+            nonlocal shifted
+            i = bisect_left(items, x, key=key)
+            shifted += len(items) - i
+            return i
+
+        monkeypatch.setattr(_geojson, "bisect_left", counted)
+        s = 1e-5
+        shells = [
+            [
+                (0.0, 2 * i * s),
+                (s, (3 * n + 2 * i) * s),
+                (s, (3 * n + 2 * i + 1) * s),
+                (0.0, (2 * i + 1) * s),
+                (0.0, 2 * i * s),
+            ]
+            for i in range(n)
+        ]
+        polygons, _ = _timed(shells, [])
+        assert len(polygons) == n
+        return shifted / 1e6
+
+    _grows_linearly(run, 8192)
+
+
 def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
     """8,000 shells in a strip, each sharing an edge with the next, pass the fill constant state."""
     from tiny_osm import _geojson
