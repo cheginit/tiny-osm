@@ -36,7 +36,7 @@ from math import floor
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
 from tiny_osm._logging import logger
 
@@ -437,6 +437,28 @@ def _on_segment(p: _Point, a: _Point, b: _Point, *, slack: bool) -> bool:
     return (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
 
 
+def _in_pixel(p: _Point, a: _Point, b: _Point) -> bool:
+    """Return ``True`` if segment *a*-*b* meets the pixel of the grid point *p*.
+
+    The pixel of ``(x, y)`` is ``[x - 1/2, x + 1/2) x [y - 1/2, y + 1/2)``, so the pixels
+    tile the plane.
+    """
+    (x, y), (x0, y0), (x1, y1) = p, a, b
+    if not (min(x0, x1) <= x <= max(x0, x1) and min(y0, y1) <= y <= max(y0, y1)):
+        return False
+    u, v = x1 - x0, y1 - y0
+    turn = 2 * (u * (y - y0) - v * (x - x0))
+    # Twice the turn from a-b to the lower left, lower right, upper left, upper right corner.
+    corners = (turn - u + v, turn - u - v, turn + u + v, turn + u - v)
+    low, high = min(corners), max(corners)
+    if low > 0 or high < 0:
+        return False
+    # A line through one corner only grazes the pixel, which holds just its lower left one.
+    if corners.count(0) == 1 and 0 in (low, high):
+        return corners[0] == 0
+    return True
+
+
 def _side(a: float, b: float) -> int:
     """The sign of ``a - b``, or 0 when rounding in the products *a* and *b* could flip it."""
     c = a - b
@@ -448,7 +470,8 @@ def _side(a: float, b: float) -> int:
 def _crossing(p1: _Point, p2: _Point, q1: _Point, q2: _Point) -> _Point | None:
     """The grid point nearest where segments *p1*-*p2* and *q1*-*q2* properly cross, if they do.
 
-    A coordinate halfway between grid points rounds up.
+    A coordinate halfway between grid points rounds up, so the crossing lies in the point's pixel
+    (see `_in_pixel`).
     """
     ux, uy, vx, vy = p2[0] - p1[0], p2[1] - p1[1], q2[0] - q1[0], q2[1] - q1[1]
     s1 = _side(ux * (q1[1] - p1[1]), uy * (q1[0] - p1[0]))
@@ -547,17 +570,27 @@ class _Chains:
 
 _Edge = tuple[int, int]  # a ring and the index of the edge's first vertex in it
 _RingEdge = tuple[int, int, _Point, _Point]
+_Crossing = tuple[_Edge, _Edge, _Point, bool]
 
 
 class _Contacts:
-    """Where rings meet: vertices on edges, crossings rounded to the grid, and links."""
+    """Where the *members* rings meet: vertices on edges, crossings, and touching rings.
+
+    An edge takes the vertices that lie on it and the crossings that fall on the grid.
+    Given the rings' *crossings*, the rings are snap rounded instead: each vertex and
+    rounded crossing is the center of a hot pixel, and an edge passes through the center
+    of every hot pixel it meets.  Edges then meet only at their ends or overlap whole
+    (J. D. Hobby, 1999, Practical segment intersection with finite precision output).
+    """
 
     def _insert(self, first: _RingEdge, second: _RingEdge) -> bool:
-        """Mark the ends of *second* that lie inside the edge *first* for insertion there."""
-        (a, ea, p1, p2), (b, _, q1, q2) = first, second
+        """Mark the points of *second* that the edge *first* takes for insertion in it."""
+        (a, ea, p1, p2), (b, eb, q1, q2) = first, second
         found = False
-        for q in (q1, q2):
-            if q not in (p1, p2) and _on_segment(q, p1, p2, slack=False):
+        for q in (q1, q2, *self.hot[b, eb]) if self.snap else (q1, q2):
+            if q not in (p1, p2) and (
+                _in_pixel(q, p1, p2) if self.snap else _on_segment(q, p1, p2, slack=False)
+            ):
                 self.splits[a, ea].append((q, b))
                 self.on[b, a].add(q)
                 found = True
@@ -571,9 +604,15 @@ class _Contacts:
             self.on[a, b].update(shared)
             self.on[b, a].update(shared)
             link = True
-        elif not (shared or link) and (point := _crossing(p1, p2, q1, q2)):
-            self.splits[a, ea].append((point, b))
-            self.splits[b, eb].append((point, a))
+        elif not (shared or link or self.snap) and (point := _crossing(p1, p2, q1, q2)):
+            # A crossing on the grid lies on both edges; one off it needs snap rounding.
+            exact = _on_segment(point, p1, p2, slack=False) and _on_segment(
+                point, q1, q2, slack=False
+            )
+            self.crossings.append(((a, ea), (b, eb), point, exact))
+            if exact:
+                self.splits[a, ea].append((point, b))
+                self.splits[b, eb].append((point, a))
             link = True
         if link:
             self.links.add((min(a, b), max(a, b)))
@@ -605,17 +644,33 @@ class _Contacts:
                 eb = fb + k if sb == 1 else fb - k - 1
                 self._meet((a, ea, pa[i], pa[j]), (b, eb, pb[k], pb[m]))
 
-    def __init__(self, chains: list[_Chains]) -> None:
+    def __init__(
+        self,
+        chains: list[_Chains],
+        members: Iterable[int],
+        crossings: list[_Crossing] | None = None,
+    ) -> None:
+        self.snap = crossings is not None
         # Points to insert in an edge, each with its source ring.
         self.splits: dict[_Edge, list[tuple[_Point, int]]] = defaultdict(list)
         # Ring pairs (a <= b) that touch or cross; (a, a) when a ring touches itself.
         self.links: set[tuple[int, int]] = set()
         # Under (a, b), the vertices of ring a on ring b's edges.
         self.on: dict[tuple[int, int], set[_Point]] = defaultdict(set)
+        # The edges that properly cross, their rounded crossing, and whether it is exact.
+        self.crossings: list[_Crossing] = []
+        # The rounded crossings on each edge.
+        self.hot: dict[_Edge, list[_Point]] = defaultdict(list)
+        for e, f, point, _ in crossings or []:
+            self.hot[e].append(point)
+            self.hot[f].append(point)
+            self.splits[e].append((point, f[0]))
+            self.splits[f].append((point, e[0]))
+            self.links.add((min(e[0], f[0]), max(e[0], f[0])))
         boxes: list[_Box] = []
         owners: list[tuple[int, int]] = []
-        for r, ring_chains in enumerate(chains):
-            for c, (pts, _, _) in enumerate(ring_chains.chains):
+        for r in members:
+            for c, (pts, _, _) in enumerate(chains[r].chains):
                 ya, yb = pts[0][1], pts[-1][1]
                 boxes.append((pts[0][0], pts[-1][0], min(ya, yb), max(ya, yb)))
                 owners.append((r, c))
@@ -734,6 +789,7 @@ def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_
         if extra := contacts.splits.get((r, k)):
             (ax, ay), ux, uy = a, b[0] - a[0], b[1] - a[1]
             on = {p for p, source in extra if kept[source]} - {a, b}
+            # Along the edge, the points' pixels and so their projections come in order.
             pts += sorted(on, key=lambda p: (p[0] - ax) * ux + (p[1] - ay) * uy)
         pts.append(b)
     return pts
@@ -801,13 +857,19 @@ class _EvenOdd:
         self.outers = len(outers)
         self.rings = rings = [*outers, *inners]
         self.chains = [_Chains(ring) for ring in rings]
-        self.contacts = _Contacts(self.chains)
+        self.contacts = _Contacts(self.chains, range(len(rings)))
         self.boxes = [_ring_box(ring) for ring in rings]
         self.partners: list[list[int]] = [[] for _ in rings]
         for i, j in _touching_boxes(self.boxes) if len(rings) > 1 else []:
             self.partners[i].append(j)
             self.partners[j].append(i)
         self.kept = [i < len(outers) or self._held(i) for i in range(len(rings))]
+        kept = self.kept
+        crossings = [c for c in self.contacts.crossings if kept[c[0][0]] and kept[c[1][0]]]
+        # Rounding a crossing off the grid moves it, so the kept rings are snap rounded.
+        if not all(exact for *_, exact in crossings):
+            members = [r for r in range(len(rings)) if kept[r]]
+            self.contacts = _Contacts(self.chains, members, crossings)
         # The flip in state on crossing each ring.
         inner = frozenset({0})
         self.flip = [frozenset({0, r + 1}) if r < self.outers else inner for r in range(len(rings))]
