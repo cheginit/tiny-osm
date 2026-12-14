@@ -871,3 +871,22 @@ def test_many_ways_at_one_endpoint_stitch_in_linear_time():
     rings, _ = _assemble_rings(ways)
     assert time.perf_counter() - start < 1.0
     assert len(rings) == 16000
+
+
+def test_cut_rebuilds_no_index_of_an_untouched_shell(monkeypatch):
+    from tiny_osm import _geojson
+
+    built: list[list[list[float]]] = []
+
+    class Counting(_Edges):
+        def __init__(self, ring: list[list[float]]) -> None:
+            built.append(ring)
+            super().__init__(ring)
+
+    monkeypatch.setattr(_geojson, "_Edges", Counting)
+    cut = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]
+    untouched = [[10.0, 0.0], [14.0, 0.0], [14.0, 4.0], [10.0, 4.0], [10.0, 0.0]]
+    notch = [[1.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0, 1.0], [1.0, 0.0]]
+    polygons = _geojson._build_polygons([cut, untouched], [notch], 1)
+    assert len(polygons) == 2
+    assert sum(ring is untouched for ring in built) == 1

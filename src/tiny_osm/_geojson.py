@@ -604,8 +604,8 @@ def _build_polygons(
             edges[found[0] : found[0] + 1] = [_Edges(ring) for ring in pieces]
             cut = True
     if cut:  # the shells changed, so place the remaining holes again
-        outers.sort(key=_ring_area)
-        edges = [_Edges(ring) for ring in outers]
+        order = sorted(range(len(outers)), key=lambda i: _ring_area(outers[i]))
+        outers, edges = [outers[i] for i in order], [edges[i] for i in order]
         placed = [
             (inner, None if (f := _holder(edges, inner)) is None else f[0]) for inner, _ in placed
         ]
