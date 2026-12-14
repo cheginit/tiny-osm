@@ -1399,7 +1399,7 @@ class _EvenOdd:
     """The even-odd fill of a relation's outer rings and the inner rings they hold.
 
     The outer rings cover the points inside an odd number of the rings of one block of
-    outer rings.  The inner rings of a block are held together when each of their vertices
+    outer rings.  The inner rings of a block are held together when each of their corners
     lies on an outer ring or in the outer cover, and dropped together otherwise.  The fill
     is clipped to the outer cover.  Neither choice depends on how the ways stitch, since
     every ring of every stitching lies in one block (see `_blocks`).
@@ -1484,14 +1484,25 @@ class _EvenOdd:
         return states
 
     def _held(self, roots: list[int]) -> list[bool]:
-        """Whether each inner ring's block lies in the outer cover, by its vertices."""
-        n, on = self.outers, self.contacts.on
+        """Whether each inner ring's block lies in the outer cover, by its corners.
+
+        A corner is a vertex where the ring turns or meets another ring.  A vertex inside a
+        straight stretch is left out, so one that noding put there for edges that cancel
+        holds nothing back.
+        """
+        n, on, meets = self.outers, self.contacts.on, self.contacts.meets
         # Only the vertices of an inner ring that touches an outer ring can lie apart.
         touching = {b for a, b in self.contacts.links if a < n <= b}
-        touching.update(r for rs in self.contacts.meets.values() if min(rs) < n for r in rs)
+        touching.update(r for rs in meets.values() if min(rs) < n for r in rs)
         tested = {
-            i: [p for p in self.rings[i] if p not in on[i]] if i in touching else self.rings[i][:1]
-            for i in range(n, len(self.rings))
+            i: [
+                p
+                for a, p, b in zip([ring[-2], *ring[:-2]], ring[:-1], ring[1:], strict=True)
+                if p not in on[i] and (p in meets or not _on_segment(p, a, b))
+            ]
+            if i in touching
+            else ring[:1]
+            for i, ring in enumerate(self.rings[n:], n)
         }
         held: dict[int, bool] = {}
         if self.swept:
