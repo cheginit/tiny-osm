@@ -1263,3 +1263,26 @@ def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
         return sum(sizes) / 1e6
 
     _grows_linearly(run, 8000)
+
+
+def test_snap_rounding_stores_each_pixel_once_per_edge(monkeypatch):
+    """Copies of two triangles that cross off the grid keep linear storage, not cubic."""
+    from tiny_osm import _geojson
+
+    noded = _geojson._noded
+
+    def run(n: int) -> float:
+        sizes: dict[int, int] = {}
+
+        def recorded(ring: list, r: int, contacts: _geojson._Contacts, kept: list) -> list:
+            records = [*contacts.splits.values(), *contacts.hot.values()]
+            sizes[id(contacts)] = sum(map(len, records))
+            return noded(ring, r, contacts, kept)
+
+        monkeypatch.setattr(_geojson, "_noded", recorded)
+        triangles = [[(0, 0), (10, 0), (0, 10)], [(1, -1), (4, 3), (1, 3)]] * (2 * n + 1)
+        polygons, _ = _timed([[(x / 1e7, y / 1e7) for x, y in [*t, t[0]]] for t in triangles], [])
+        assert polygons
+        return sum(sizes.values()) / 1e4
+
+    _grows_linearly(run, 20)
