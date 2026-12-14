@@ -85,16 +85,17 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     number of its rings surround, outer and inner alike, provided the points lie in the
     outer cover: inside an odd number of the rings of one block of outer rings. Rings
     fall in one block when a cycle of their edges runs through both, so rings that touch
-    at one vertex stay apart. The inner rings of a block count together, and only when
-    each of their corners, the vertices where a ring turns or meets another ring, lies
-    on an outer ring or in the outer cover; else they are dropped together. The outer
-    rings here are those stitched after parity, so an outer path that cancels or is
-    dropped holds no inner ring, and a vertex inside a straight stretch of an inner ring
-    decides nothing unless inner rings cross. So shared shell and hole edges cancel,
-    holes that share edges merge, a gap that holes enclose becomes an island, a hole
-    inside a hole is an island, duplicate rings cancel, holes that fill a shell remove
-    it, and a hole that touches its shell at points splits the shell. An outer ring
-    inside another outer ring becomes a hole in it, as GDAL and osmium read it. The
+    at one vertex stay apart; a point where two rings of one role cross counts as a
+    vertex they share. The inner rings of a block count together, and only when each of
+    their corners, the vertices where a ring turns or meets another ring and the points
+    where it crosses an inner ring, lies on an outer ring or in the outer cover; else
+    they are dropped together. The outer rings here are those stitched after parity, so
+    an outer path that cancels or is dropped holds no inner ring, and a vertex inside a
+    straight stretch of an inner ring decides nothing. So shared shell and hole edges
+    cancel, holes that share edges merge, a gap that holes enclose becomes an island, a
+    hole inside a hole is an island, duplicate rings cancel, holes that fill a shell
+    remove it, and a hole that touches its shell at points splits the shell. An outer
+    ring inside another outer ring becomes a hole in it, as GDAL and osmium read it. The
     output is OGC-valid: rings that meet at a point stay separate rings, and no ring
     touches itself. Copies of one relation from several tiles can differ at an extract's
     edge: the copy with the fewest incomplete ring ways that converts wins, the first on
@@ -179,31 +180,30 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     mapper meant: two inner rings that share a way given once keep the ring whose side
     leaves their lower shared vertex first counterclockwise from -pi. A vertex that
     noding adds inside a straight stretch stays in the output coordinates, though it
-    decides nothing unless inner rings cross. Outer edges that all cancel make a copy
-    that fills nothing, while outer edges that partly cancel and leave only paths on no
-    ring make a copy with no outer ring, so a doubled open path wins over an incomplete
-    copy and a doubled ring with a stray path does not. Edges that cross are not split
-    for stitching; the fill handles them as above. Where inner rings cross, a crossing
-    point that noding gets from any member's vertex, even one on a path that cancels, is
-    a meeting and so a corner, while a crossing with no vertex there is no corner; with
-    a ring outside the cover, that one vertex can hold or drop the inner rings. Noding
-    searches each role's distinct edges once, so parallel copies of an edge add only
-    their own length. The ways are noded, with one more search for contacts over them,
-    only when stitching them as given drops an edge or the fill's search finds a vertex
-    of a role inside an edge of that role; otherwise noding and parity would change
-    nothing. Rings whose boxes overlap heavily are swept for contacts, testing only
-    neighboring edges for crossings. The sweep line keeps its edges in sorted blocks of
-    at most 512, and each edge on it carries the fill state of the face above it until
-    it leaves the line, so a point reads its state from the edge right below it. For n
-    edges, k vertices lying on other edges, and m points, the sweep makes O((n + k + m)
-    log n) comparisons. An insert or delete shifts at most 512 entries in one block,
-    plus two blocks and the list of at most n / 128 blocks when a block splits or
-    merges. Holes go to the smallest shell around them by comparing boxes. When those
-    boxes overlap heavily, a sweep over the output rings takes, at each ring's lowest
-    vertex, the edge right below its lowest edge there: the face above that edge lies in
-    the edge's ring when that ring is a shell with its inside above, and else in the
-    shell around that ring, in O(n log n) comparisons. When two edges cross, every pair
-    of overlapping boxes is compared.
+    decides nothing. Outer edges that all cancel make a copy that fills nothing, while
+    outer edges that partly cancel and leave only paths on no ring make a copy with no
+    outer ring, so a doubled open path wins over an incomplete copy and a doubled ring
+    with a stray path does not. Edges that cross are not split for stitching; the fill
+    handles them as above. Where rings of one role cross, the crossing, rounded to the
+    grid, joins their blocks and is a corner of each inner ring through it whether or
+    not a member has a vertex there, so a vertex on a path that cancels holds or drops
+    nothing. Noding searches each role's distinct edges once, so parallel copies of an
+    edge add only their own length. The ways are noded, with one more search for
+    contacts over them, only when stitching them as given drops an edge or the fill's
+    search finds a vertex of a role inside an edge of that role; otherwise noding and
+    parity would change nothing. Rings whose boxes overlap heavily are swept for
+    contacts, testing only neighboring edges for crossings. The sweep line keeps its
+    edges in sorted blocks of at most 512, and each edge on it carries the fill state of
+    the face above it until it leaves the line, so a point reads its state from the edge
+    right below it. For n edges, k vertices lying on other edges, and m points, the
+    sweep makes O((n + k + m) log n) comparisons. An insert or delete shifts at most 512
+    entries in one block, plus two blocks and the list of at most n / 128 blocks when a
+    block splits or merges. Holes go to the smallest shell around them by comparing
+    boxes. When those boxes overlap heavily, a sweep over the output rings takes, at
+    each ring's lowest vertex, the edge right below its lowest edge there: the face
+    above that edge lies in the edge's ring when that ring is a shell with its inside
+    above, and else in the shell around that ring, in O(n log n) comparisons. When two
+    edges cross, every pair of overlapping boxes is compared.
 
 ### D-04: Tiles of at most 2,500 km²
 
