@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typing
 from unittest.mock import patch
+from urllib.parse import parse_qs
 
 import httpx2
 import pytest
@@ -155,6 +156,39 @@ class TestFetchAcrossTiles:
             )
         assert "node%5B" in posts[0]
         assert fc["features"][0]["geometry"] == {"type": "Point", "coordinates": [-97.0, 31.0]}
+
+    def test_filter_tuple_queries_each_and_merges(self):
+        def way(way_id: int, tags: dict[str, str]) -> dict[str, object]:
+            ring = [(-97.0, 31.0), (-96.999, 31.0), (-96.999, 31.001), (-97.0, 31.0)]
+            geometry = [{"lon": x, "lat": y} for x, y in ring]
+            return {"type": "way", "id": way_id, "tags": tags, "geometry": geometry}
+
+        queries: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            query = parse_qs(req.content.decode())["data"][0]
+            queries.append(query)
+            # Way 1 matches every filter; way 10 + i only the i-th query's.
+            shared = way(1, {"natural": "water"})
+            return httpx2.Response(200, json={"elements": [shared, way(10 + len(queries), {})]})
+
+        with self._clients(handler):
+            fc = tiny_osm.fetch(
+                -97.01,
+                30.99,
+                -96.99,
+                31.01,
+                tiny_osm.OSMFilters.WATER_BODY,
+                servers=[_MIRROR],
+                date="2024-01-01",
+            )
+        n = len(tiny_osm.OSMFilters.WATER_BODY)
+        assert len(queries) == n
+        assert all(f in q for f, q in zip(tiny_osm.OSMFilters.WATER_BODY, queries, strict=True))
+        assert all('[date:"2024-01-01T00:00:00Z"]' in q for q in queries)
+        ids = [f["id"] for f in fc["features"]]
+        assert ids == ["way/1", *(f"way/{10 + i}" for i in range(1, n + 1))]
+        assert fc["features"][0]["geometry"]["type"] == "Polygon"
 
     def test_server_failure_raises_overpass_error(self):
         with (
