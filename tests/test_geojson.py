@@ -1661,3 +1661,103 @@ def test_open_walk_logs_only_the_points_it_drops(caplog, monkeypatch):
     assert [len(r) for r in rings] == [4, 4]
     messages = [rec.message for rec in caplog.records]
     assert set(messages) == {"relation 7: dropped an open outer path of 3 points"}
+
+
+# ---------------------------------------------------------------------------
+# Antimeridian: RFC 7946 section 3.1.9
+# ---------------------------------------------------------------------------
+
+
+def _parts_west_or_east(geometry: dict) -> list[list[list[float]]]:
+    """The parts' coordinate lists, each checked to lie on one side of the antimeridian."""
+    multi = geometry["type"].startswith("Multi")
+    parts = geometry["coordinates"] if multi else [geometry["coordinates"]]
+    if geometry["type"].endswith("Polygon"):
+        parts = [[p for ring in part for p in ring] for part in parts]
+    for part in parts:
+        xs = [x for x, _ in part]
+        assert -180 <= min(xs) <= max(xs) <= 180
+        assert max(xs) <= 0 or min(xs) >= 0, part
+    return parts
+
+
+def test_way_jumping_across_the_antimeridian_is_cut_there():
+    way = _way((179.9, 0.0), (-179.9, 0.2), (-179.8, 0.2))
+    feature = _way_to_feature({**way, "nodes": [1, 2, 3]}, node_ids=True)
+    assert feature is not None
+    # The cut adds coordinates that no node holds.
+    assert "osm_nodes" not in feature["properties"]
+    assert feature["geometry"] == {
+        "type": "MultiLineString",
+        "coordinates": [
+            [[179.9, 0.0], [180.0, 0.1]],
+            [[-180.0, 0.1], [-179.9, 0.2], [-179.8, 0.2]],
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "ring",
+    [
+        [(179.9, 0.0), (-179.9, 0.0), (-179.9, 1.0), (179.9, 1.0), (179.9, 0.0)],
+        [(179.9, 0.0), (179.95, 0.5), (-179.9, 0.0), (-179.9, 1.0), (179.9, 1.0), (179.9, 0.0)],
+    ],
+    ids=["box", "notched"],
+)
+def test_area_way_jumping_across_the_antimeridian_is_cut_there(ring):
+    """A one-degree-high box 0.2 degrees wide, or one with a notch 0.05 square degrees across."""
+    from shapely.geometry import shape
+
+    feature = _way_to_feature(_way(*ring, tags={"natural": "water"}))
+    assert feature is not None
+    geometry = feature["geometry"]
+    assert geometry["type"] == "MultiPolygon"
+    _parts_west_or_east(geometry)
+    want = 0.2 if len(ring) == 5 else 0.15
+    assert shape(geometry).is_valid
+    assert shape(geometry).area == pytest.approx(want)
+
+
+def test_relation_jumping_across_the_antimeridian_is_cut_there():
+    """An outer box of two ways, one jumping, and a hole jumping, 0.18 square degrees."""
+    from shapely.geometry import shape
+
+    west, east = [(179.9, 1.0), (179.9, 0.0), (-179.9, 0.0)], [(-179.9, 0.0), (-179.9, 1.0)]
+    top = [(-179.9, 1.0), (179.9, 1.0)]
+    hole = [(179.95, 0.4), (-179.95, 0.4), (-179.95, 0.6), (179.95, 0.6), (179.95, 0.4)]
+    relation = {
+        "type": "relation",
+        "id": 1,
+        "tags": {"type": "multipolygon"},
+        "members": [
+            _member("outer", west),
+            _member("outer", east, ref=1),
+            _member("outer", top, ref=2),
+            _member("inner", hole, ref=3),
+        ],
+    }
+    feature = _relation_to_feature(relation)
+    assert feature is not None
+    geometry = feature["geometry"]
+    assert geometry["type"] == "MultiPolygon"
+    assert len(_parts_west_or_east(geometry)) == 2
+    assert shape(geometry).is_valid
+    assert shape(geometry).area == pytest.approx(0.2 - 0.02)
+
+
+def test_relation_split_on_the_antimeridian_keeps_its_rings():
+    """OSM splits a feature at +/-180 with nodes on the meridian, which needs no cut."""
+    west = [(179.9, 0.0), (180.0, 0.0), (180.0, 1.0), (179.9, 1.0), (179.9, 0.0)]
+    east = [(-180.0, 0.0), (-179.9, 0.0), (-179.9, 1.0), (-180.0, 1.0), (-180.0, 0.0)]
+    relation = {
+        "type": "boundary",
+        "id": 1,
+        "tags": {"type": "boundary"},
+        "members": [_member("outer", west), _member("outer", east, ref=1)],
+    }
+    feature = _relation_to_feature(relation)
+    assert feature is not None
+    assert feature["geometry"] == {
+        "type": "MultiPolygon",
+        "coordinates": [[[list(p) for p in east]], [[list(p) for p in west]]],
+    }

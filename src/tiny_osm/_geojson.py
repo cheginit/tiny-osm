@@ -23,6 +23,9 @@ Geometry rules
   **only when ``type=multipolygon`` or ``type=boundary``**, whose ``outer`` and
   ``inner`` member ways bound an area.  Other relation types (routes, waterways,
   turn restrictions, …) are silently dropped.
+* A way or relation whose longitudes jump by more than 180 degrees crosses the
+  antimeridian and is cut there into a ``MultiLineString`` or ``MultiPolygon``
+  (RFC 7946 section 3.1.9).
 """
 
 from __future__ import annotations
@@ -208,51 +211,30 @@ def _wound(rings: list[list[list[float]]]) -> list[list[list[float]]]:
     ]
 
 
-def _way_geometry_feature(way: dict[str, Any]) -> dict[str, Any] | None:
-    tags = way.get("tags") or {}
-    geometry = way.get("geometry")
-    if not geometry:
-        return None  # way outside queried bbox or otherwise empty
-
-    coords = _coords_from_geometry(geometry)
-    if len(coords) < 2:
-        return None
-
-    if _is_closed(coords) and _is_area(tags):
-        return _make_feature(
-            "way",
-            way["id"],
-            {"type": "Polygon", "coordinates": _wound([coords])},
-            tags,
-        )
-    return _make_feature(
-        "way",
-        way["id"],
-        {"type": "LineString", "coordinates": coords},
-        tags,
-    )
+def _jumps(points: Sequence[Sequence[float]], half_turn: float) -> bool:
+    """Whether consecutive longitudes jump by more than *half_turn*, 180 degrees in its units."""
+    xs = [p[0] for p in points]
+    # The span test is cheaper and rules out nearly every way.
+    return max(xs) - min(xs) > half_turn and any(abs(b - a) > half_turn for a, b in pairwise(xs))
 
 
-def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str, Any] | None:
-    feature = _way_geometry_feature(way)
-    nodes = way.get("nodes")
-    if (
-        feature is None
-        or not node_ids
-        or not isinstance(nodes, list)
-        or len(nodes) != len(way["geometry"])  # pyright: ignore[reportUnknownArgumentType]
-        or not all(type(n) is int for n in nodes)  # pyright: ignore[reportUnknownVariableType]
-    ):
-        return feature
-    ids: list[int] = list(nodes)  # pyright: ignore[reportUnknownArgumentType]
-    geometry = feature["geometry"]
-    # Winding can reverse a Polygon's ring, and the ids follow its coordinates.
-    if geometry["type"] == "Polygon" and geometry["coordinates"][0] != _coords_from_geometry(
-        way["geometry"]
-    ):
-        ids.reverse()
-    feature["properties"]["osm_nodes"] = ids
-    return feature
+def _cut_line(coords: list[list[float]]) -> list[list[list[float]]]:
+    """*coords* cut at the antimeridian where longitudes jump, per RFC 7946 section 3.1.9.
+
+    Both parts end at the crossing, with its latitude rounded to the OSM grid.
+    """
+    parts = [[coords[0]]]
+    for (x0, y0), (x1, y1) in pairwise(coords):
+        if abs(x1 - x0) > 180:
+            side = 180.0 if x0 > 0 else -180.0
+            near = x1 + 2 * side  # x1 on the side of x0
+            y = round(y0 + (y1 - y0) * ((side - x0) / (near - x0) if near != x0 else 1), 7)
+            if parts[-1][-1] != [side, y]:
+                parts[-1].append([side, y])
+            parts.append([[-side, y]])
+        if parts[-1][-1] != [x1, y1]:
+            parts[-1].append([x1, y1])
+    return [part for part in parts if len(part) > 1]
 
 
 # ---------------------------------------------------------------------------
@@ -1676,6 +1658,118 @@ class _EvenOdd:
         return _with_holes(shells, holes, self.relation_id)
 
 
+def _polygon_geometry(polygons: list[list[_Ring]]) -> dict[str, Any] | None:
+    """A Polygon or MultiPolygon of grid *polygons* in degrees; None when there are none."""
+    # Dividing by 1e7 gives back each input float of at most 7 decimals.
+    coordinates = [
+        [[[x / 1e7, y / 1e7] for x, y in ring] for ring in polygon] for polygon in polygons
+    ]
+    if not coordinates:
+        return None
+    if len(coordinates) == 1:
+        return {"type": "Polygon", "coordinates": coordinates[0]}
+    return {"type": "MultiPolygon", "coordinates": coordinates}
+
+
+# 180 degrees of longitude in grid units.
+_HALF_TURN = 1_800_000_000
+
+
+def _east_of_180(ways: list[_Ring]) -> list[_Ring]:
+    """*ways* with negative longitudes moved 360 degrees east when a longitude jumps.
+
+    The ways then run unbroken across the antimeridian, at x = 180 degrees.
+    """
+    if not any(_jumps(way, _HALF_TURN) for way in ways):
+        return ways
+    return [[(x + 2 * _HALF_TURN if x < 0 else x, y) for x, y in way] for way in ways]
+
+
+def _on_meridian(p: _Point, q: _Point) -> _Point:
+    """Where edge *p*-*q* crosses x = 180 degrees, rounded half up to the grid."""
+    (x0, y0), (x1, y1) = sorted((p, q))
+    num, den = (y1 - y0) * (_HALF_TURN - x0), x1 - x0
+    return _HALF_TURN, y0 + (2 * num + den) // (2 * den)
+
+
+def _clipped(ring: _Ring, *, east: bool) -> _Ring:
+    """Closed *ring* clipped to the west or *east* of x = 180 degrees, moved into [-180, 180].
+
+    Sutherland and Hodgman (1974): where the ring leaves the side and comes back, an edge
+    along the meridian joins the two points, and the even-odd fill cancels those that
+    overlap.
+    """
+    out: _Ring = []
+    for p, q in pairwise(ring):
+        if (p[0] >= _HALF_TURN) if east else (p[0] <= _HALF_TURN):
+            out.append(p)
+        if (p[0] - _HALF_TURN) * (q[0] - _HALF_TURN) < 0:
+            out.append(_on_meridian(p, q))
+    shift = 2 * _HALF_TURN if east else 0
+    return [(x - shift, y) for x, y in [*out, *out[:1]]]
+
+
+def _cut_polygons(rings: list[_Ring], relation_id: int) -> list[list[_Ring]]:
+    """The even-odd fill of *rings*, cut at x = 180 degrees per RFC 7946 section 3.1.9.
+
+    Every ring counts as an outer ring, so shells and holes of a fill keep their parity.
+    """
+    ways = [
+        part
+        for ring in rings
+        for east in (False, True)
+        if len(part := _clipped(ring, east=east)) > 3
+    ]
+    noded, apart = _node(ways, len(ways))
+    if not (outers := _assemble_rings(noded, relation_id, "outer", log=False)):
+        return []
+    return _EvenOdd(outers, [], relation_id, apart=apart).polygons()
+
+
+def _way_geometry_feature(way: dict[str, Any]) -> dict[str, Any] | None:
+    tags = way.get("tags") or {}
+    geometry = way.get("geometry")
+    if not geometry:
+        return None  # way outside queried bbox or otherwise empty
+
+    coords = _coords_from_geometry(geometry)
+    if len(coords) < 2:
+        return None
+
+    shape: dict[str, Any] | None = {"type": "LineString", "coordinates": coords}
+    if _is_closed(coords) and _is_area(tags):
+        shape = {"type": "Polygon", "coordinates": _wound([coords])}
+        if _jumps(coords, 180):
+            shape = _polygon_geometry(_cut_polygons(_east_of_180([_grid_way(coords)]), way["id"]))
+    elif _jumps(coords, 180):
+        parts = _cut_line(coords)
+        shape = {"type": "MultiLineString", "coordinates": parts} if parts else None
+    return None if shape is None else _make_feature("way", way["id"], shape, tags)
+
+
+def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str, Any] | None:
+    feature = _way_geometry_feature(way)
+    nodes = way.get("nodes")
+    if (
+        feature is None
+        or not node_ids
+        or not isinstance(nodes, list)
+        or len(nodes) != len(way["geometry"])  # pyright: ignore[reportUnknownArgumentType]
+        or not all(type(n) is int for n in nodes)  # pyright: ignore[reportUnknownVariableType]
+    ):
+        return feature
+    ids: list[int] = list(nodes)  # pyright: ignore[reportUnknownArgumentType]
+    geometry = feature["geometry"]
+    coords = _coords_from_geometry(way["geometry"])
+    if _jumps(coords, 180):
+        return feature  # the cut adds coordinates that no node holds
+    # Winding can reverse a Polygon's ring, and the ids follow its coordinates.
+    if geometry["type"] == "Polygon" and geometry["coordinates"][0] != coords:
+        ids.reverse()
+    feature["properties"]["osm_nodes"] = ids
+    return feature
+
+
 # Relation types whose outer and inner member ways bound an area.
 _AREA_RELATIONS = frozenset({"multipolygon", "boundary"})
 
@@ -1702,7 +1796,9 @@ def _relation_ways(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    return ways["outer"], ways["inner"]
+    n = len(ways["outer"])
+    shifted = _east_of_180([*ways["outer"], *ways["inner"]])
+    return shifted[:n], shifted[n:]
 
 
 def _relation_fill(relation: dict[str, Any]) -> _EvenOdd | None:
@@ -1740,26 +1836,11 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
     tags = relation.get("tags") or {}
     if (fill := _relation_fill(relation)) is None:
         return None
-    polygons = [
-        # Dividing by 1e7 gives back each input float of at most 7 decimals.
-        [[[x / 1e7, y / 1e7] for x, y in ring] for ring in polygon]
-        for polygon in fill.polygons()
-    ]
-    if not polygons:
-        return None
-    if len(polygons) == 1:
-        return _make_feature(
-            "relation",
-            relation["id"],
-            {"type": "Polygon", "coordinates": polygons[0]},
-            tags,
-        )
-    return _make_feature(
-        "relation",
-        relation["id"],
-        {"type": "MultiPolygon", "coordinates": polygons},
-        tags,
-    )
+    polygons = fill.polygons()
+    if polygons and any(box[1] > _HALF_TURN for box in fill.boxes):
+        polygons = _cut_polygons([ring for polygon in polygons for ring in polygon], relation["id"])
+    geometry = _polygon_geometry(polygons)
+    return None if geometry is None else _make_feature("relation", relation["id"], geometry, tags)
 
 
 # ---------------------------------------------------------------------------
