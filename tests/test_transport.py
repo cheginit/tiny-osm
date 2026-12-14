@@ -80,6 +80,34 @@ def test_out_of_range_port_raises(port):
         resolve_servers([f"https://overpass.example.org:{port}/api/interpreter"])
 
 
+def _undecodable_429(_req: httpx2.Request) -> httpx2.Response:
+    return httpx2.Response(
+        429, headers={"Content-Encoding": "gzip"}, stream=httpx2.ByteStream(b"not gzip")
+    )
+
+
+def test_undecodable_429_from_interpreter_starts_the_cooldown(monkeypatch):
+    monkeypatch.setattr(_transport, "_COOLDOWN_UNTIL", {})
+    backup = "https://backup.example/api/interpreter"
+    clients = {
+        _MIRROR: httpx2.Client(transport=httpx2.MockTransport(_undecodable_429)),
+        backup: httpx2.Client(
+            transport=httpx2.MockTransport(lambda _r: httpx2.Response(200, json={"elements": []}))
+        ),
+    }
+    with patch.dict("tiny_osm._transport._CLIENTS", clients):
+        assert fetch_one_query("q", [_MIRROR, backup]) == {"elements": []}
+    assert _transport._cooldown_left(_MIRROR) > 0
+
+
+def test_undecodable_429_from_status_starts_the_cooldown(monkeypatch):
+    monkeypatch.setattr(_transport, "_COOLDOWN_UNTIL", {})
+    clients = {_MIRROR: httpx2.Client(transport=httpx2.MockTransport(_undecodable_429))}
+    with patch.dict("tiny_osm._transport._CLIENTS", clients):
+        _transport._overpass_pause(_MIRROR, set())
+    assert _transport._cooldown_left(_MIRROR) > 0
+
+
 def _mock_status(text: str) -> MagicMock:
     """Return a mock httpx2.Response whose .text == text."""
     m = MagicMock(spec=httpx2.Response)
@@ -90,12 +118,21 @@ def _mock_status(text: str) -> MagicMock:
 
 class TestOverpassPause:
     def _patch_client_get(self, return_value=None, side_effect=None):
-        """Patch the module-level client's .get for a single mirror."""
+        """Patch the module-level client's streamed GET for a single mirror."""
+
+        def opened(resp):
+            cm = MagicMock()
+            cm.__enter__.return_value = resp
+            cm.__exit__.return_value = False
+            return cm
+
         mock_client = MagicMock(spec=httpx2.Client)
-        if side_effect is not None:
-            mock_client.get.side_effect = side_effect
+        if isinstance(side_effect, list):
+            mock_client.stream.side_effect = [opened(r) for r in side_effect]
+        elif side_effect is not None:
+            mock_client.stream.side_effect = side_effect
         else:
-            mock_client.get.return_value = return_value
+            mock_client.stream.return_value = opened(return_value)
         return patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: mock_client})
 
     def test_returns_immediately_when_slots_available(self):

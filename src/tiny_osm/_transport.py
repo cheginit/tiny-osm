@@ -173,6 +173,18 @@ def _parse_status(text: str) -> tuple[str, float]:
     return ("poll", 0.0) if first == "Currently" else ("done", 0.0)
 
 
+def _send(mirror: str, method: str, url: str, **kwargs: Any) -> httpx2.Response:
+    """Send a request to *mirror* and read its answer, raising for an error status.
+
+    The status is checked before the body is decoded, so a 429 whose body cannot be
+    decoded still counts as a 429.
+    """
+    with _client(mirror).stream(method, url, **kwargs) as resp:
+        resp.raise_for_status()
+        resp.read()
+    return resp
+
+
 def _note_failure(mirror: str, exc: httpx2.HTTPError, refused: set[str]) -> None:
     """Hold *mirror* back for ``_RATE_LIMIT_COOLDOWN`` s after a 429; add it to *refused* after a 403 or 406."""
     if isinstance(exc, httpx2.HTTPStatusError):
@@ -197,8 +209,7 @@ def _overpass_pause(mirror: str, refused: set[str]) -> httpx2.HTTPError | None:
 
     for _ in range(_STATUS_POLL_MAX):
         try:
-            resp = _client(mirror).get(status_url, timeout=10)
-            resp.raise_for_status()
+            resp = _send(mirror, "GET", status_url, timeout=10)
         except httpx2.HTTPError as exc:
             _note_failure(mirror, exc, refused)
             return exc if mirror in refused else None  # unreachable - proceed anyway
@@ -317,8 +328,7 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
                 if not _wait_for_cooldown(mirror, pending):
                     continue
                 try:
-                    resp = _client(mirror).post(mirror, data={"data": query})
-                    resp.raise_for_status()
+                    resp = _send(mirror, "POST", mirror, data={"data": query})
                 except httpx2.HTTPStatusError as exc:
                     last_exc = exc
                     if not _is_retryable(exc):
