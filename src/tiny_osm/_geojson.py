@@ -500,19 +500,22 @@ def _cut_shared_edges(
 
 def _merge_group(group: list[_Ring]) -> list[_Ring] | None:
     """Union of edge-sharing rings, or ``None`` if they overlap or enclose a gap."""
+    areas = [_signed_area(ring) for ring in group]
     directed: dict[tuple[tuple[float, float], tuple[float, float]], _Ring] = {}
-    for ring in group:
-        for a, b in pairwise(ring if _signed_area(ring) > 0 else ring[::-1]):
+    for ring, area in zip(group, areas, strict=True):
+        for a, b in pairwise(ring if area > 0 else ring[::-1]):
             key = (_endpoint(a), _endpoint(b))
             if key in directed:
                 return None  # counterclockwise rings run a shared edge one way only if they overlap
             directed[key] = [a, b]
     segments = [seg for (a, b), seg in directed.items() if (b, a) not in directed]
     rings, nested = _assemble_rings(segments)
+    # An enclosed gap adds its area twice: once in the outer boundary, once as its own ring.
+    total = sum(map(abs, areas))
     if (
         nested
         or sum(len(r) - 1 for r in rings) != len(segments)
-        or any(_ring_holds(a, b) for a in rings for b in rings if a is not b)
+        or abs(sum(map(_ring_area, rings)) - total) > total * 1e-9
     ):
         return None
     return rings
