@@ -1101,3 +1101,21 @@ def test_tall_and_short_holes_side_by_side_place_in_linear_time():
         return elapsed
 
     _grows_linearly(run, 9600)
+
+
+def test_hole_beside_many_shells_places_in_linear_time():
+    """A hole of 4,000 vertices beside 4,000 small shells stays linear."""
+    from tiny_osm._geojson import _build_polygons
+
+    def run(n: int) -> float:
+        shells = [[[x, 0.0], [x + 0.5, 0.0], [x + 0.5, 0.5], [x, 0.5], [x, 0.0]] for x in range(n)]
+        shells.append([[0.0, 1.0], [n, 1.0], [n, 3.0], [0.0, 3.0], [0.0, 1.0]])
+        hole = [[0.5 + x / 2, 1.5] for x in range(2 * n - 2)]
+        hole += [[n - 1.0, 2.5], [0.5, 2.5], [0.5, 1.5]]
+        start = time.perf_counter()
+        polygons = _build_polygons(shells, [hole], 1)
+        elapsed = time.perf_counter() - start
+        assert [len(p) for p in polygons] == [1] * n + [2]
+        return elapsed
+
+    _grows_linearly(run, 4000)

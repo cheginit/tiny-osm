@@ -439,7 +439,13 @@ def _ring_holds(
 
 def _holder(edges: list[_Edges], inner: _Ring) -> tuple[int, list[list[float]]] | None:
     """First ring in *edges* that holds *inner*, as its index and *inner*'s vertices on its edges."""
+    xmin, xmax = min(p[0] for p in inner), max(p[0] for p in inner)
+    ymin, ymax = min(p[1] for p in inner), max(p[1] for p in inner)
     for i, outer in enumerate(edges):
+        if not (
+            outer.xmin <= xmin and xmax <= outer.xmax and outer.ymin <= ymin and ymax <= outer.ymax
+        ):
+            continue
         touching = [p for p in inner[:-1] if outer.touches(p)]
         if _ring_holds(outer, inner, touching):
             return i, touching
