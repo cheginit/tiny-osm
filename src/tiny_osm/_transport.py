@@ -45,7 +45,7 @@ _STATUS_POLL_PAUSE = 5  # seconds between /status re-polls when no slot is free
 _STATUS_POLL_MAX = 12  # maximum number of /status polls before giving up
 _SLOT_WAIT_MAX = _STATUS_POLL_PAUSE * _STATUS_POLL_MAX  # longest sleep for an announced slot
 
-# Module-level HTTP clients — one per mirror so TCP/TLS connections are
+# Module-level HTTP clients, one per mirror so TCP/TLS connections are
 # reused across ``fetch`` calls for the lifetime of the process.
 _TIMEOUT = httpx2.Timeout(_CLIENT_TIMEOUT)
 _CLIENTS: dict[str, httpx2.Client] = {}
