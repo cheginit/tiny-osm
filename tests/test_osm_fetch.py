@@ -221,6 +221,53 @@ class TestFetchAcrossTiles:
         assert way_props.get("osm_nodes") == ([11, 12] if node_ids else None)
         assert "osm_nodes" not in relation_props
 
+    @pytest.mark.parametrize("clockwise", [False, True])
+    def test_node_ids_follow_a_rewound_polygon(self, clockwise):
+        square = [(-97.0, 31.0), (-96.999, 31.0), (-96.999, 31.001), (-97.0, 31.001)]
+        closed = [*square, square[0]]
+        ring = closed[::-1] if clockwise else closed
+        ids = [10, 11, 12, 13, 10]
+        geometry = [{"lon": x, "lat": y} for x, y in ring]
+        way = {
+            "type": "way",
+            "id": 5,
+            "nodes": ids,
+            "tags": {"building": "yes"},
+            "geometry": geometry,
+        }
+
+        with self._clients(lambda _req: httpx2.Response(200, json={"elements": [way]})):
+            fc = tiny_osm.fetch(
+                -97.01,
+                30.99,
+                -96.99,
+                31.01,
+                '["building"]',
+                servers=[_MIRROR],
+                include_node_ids=True,
+            )
+        (feature,) = fc["features"]
+        by_id = dict(zip(ids, ring, strict=True))
+        coords = feature["geometry"]["coordinates"][0]
+        assert [tuple(c) for c in coords] == [by_id[n] for n in feature["properties"]["osm_nodes"]]
+
+    @pytest.mark.parametrize("nodes", [None, [11], "ab", ["a", "b"], [11, 12, 13]])
+    def test_malformed_node_list_is_left_out(self, nodes):
+        geometry = [{"lat": 31.0, "lon": -97.0}, {"lat": 31.001, "lon": -97.0}]
+        way = {"type": "way", "id": 7, "nodes": nodes, "tags": {}, "geometry": geometry}
+
+        with self._clients(lambda _req: httpx2.Response(200, json={"elements": [way]})):
+            fc = tiny_osm.fetch(
+                -97.01,
+                30.99,
+                -96.99,
+                31.01,
+                '["highway"]',
+                servers=[_MIRROR],
+                include_node_ids=True,
+            )
+        assert "osm_nodes" not in fc["features"][0]["properties"]
+
     def test_server_failure_raises_overpass_error(self):
         with (
             self._clients(lambda _req: httpx2.Response(400)),
