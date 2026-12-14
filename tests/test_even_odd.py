@@ -57,16 +57,20 @@ def _rings_by_role(
 def _holders(inners: list[list[list[float]]], outers: list[Polygon]) -> list[list[int]]:
     """For each inner ring, the outers that none of its vertices lies strictly outside.
 
-    A vertex within the rounding distance of an outer's boundary counts as on it.
+    A vertex within the rounding distance of an outer's boundary counts as on it.  That
+    distance scales with the vertex's coordinates plus the outer's extent, so it stays
+    positive at the origin.
     """
     tree = shapely.STRtree(outers)
+    scales = [max(map(abs, outer.bounds)) for outer in outers]
     return [
         [
             int(j)
             for j in tree.query(LinearRing(ring), predicate="intersects")
             if all(
                 outers[int(j)].covers(Point(x, y))
-                or outers[int(j)].boundary.distance(Point(x, y)) <= (abs(x) + abs(y)) * 2**-48
+                or outers[int(j)].boundary.distance(Point(x, y))
+                <= (abs(x) + abs(y) + scales[int(j)]) * 2**-48
                 for x, y in ring
             )
         ]
@@ -464,3 +468,11 @@ def test_thin_triangle_touching_a_shell_keeps_its_area(reverse):
     assert got.is_valid, shapely.is_valid_reason(got)
     assert got.geom_type == "MultiPolygon"
     assert sorted(p.area for p in got.geoms) == pytest.approx([Polygon(triangle).area, 1])
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_inner_vertex_on_the_outer_at_the_origin_is_held(reverse):
+    outer = _close([(-0.1, -0.3), (0.4, 1.2), (0.4, -1.5)])
+    inner = _close([(0, 0), (0.08, -0.2), (0.04, -0.4)])
+    relation = _relation([("outer", outer[::-1] if reverse else outer), ("inner", inner)])
+    _check(relation, _reference(relation))
