@@ -15,7 +15,7 @@ from typing import Any
 from tiny_osm import _cache
 from tiny_osm._geojson import FeatureMerger
 from tiny_osm._query import build_overpass_query, overpass_date, subdivide_bbox, validate_bbox
-from tiny_osm._transport import fetch_one_query, resolve_servers
+from tiny_osm._transport import fetch_one_query, redact, resolve_servers
 from tiny_osm.exceptions import OverpassError
 
 __all__ = ["OSMFilters", "fetch"]
@@ -162,7 +162,7 @@ def fetch(
                 data = fetch_one_query(query, servers)
             except Exception as exc:
                 raise OverpassError(
-                    str(exc).partition("\n")[0].strip() or type(exc).__name__
+                    redact(str(exc).partition("\n")[0].strip()) or type(exc).__name__
                 ) from exc
             if cache is not None:
                 _cache.save(cache, cache_key, data)

@@ -333,6 +333,24 @@ class TestInvalidCoordinates:
         assert "osm_nodes" not in self._fetch([node])["features"][0]["properties"]
 
 
+def test_server_secrets_stay_out_of_errors_and_logs():
+    secret = "https://user:hunter2@osm.example/api/interpreter?key=hunter2"
+    answers = iter([httpx2.Response(200, json={"error": "banned"}), httpx2.Response(400)])
+    clients = {secret: httpx2.Client(transport=httpx2.MockTransport(lambda _r: next(answers)))}
+    with (
+        patch.dict("tiny_osm._transport._CLIENTS", clients),
+        patch("tiny_osm._transport.time.sleep"),
+        patch("tiny_osm._transport.logger") as log,
+        pytest.raises(tiny_osm.OverpassError) as raised,
+    ):
+        tiny_osm.fetch(-97.01, 30.99, -96.99, 31.01, '["a"]', servers=[secret])
+    logged = " ".join(str(c) for c in log.mock_calls)
+    assert "osm.example" in str(raised.value)
+    assert "hunter2" not in str(raised.value)
+    assert "osm.example" in logged
+    assert "hunter2" not in logged
+
+
 @pytest.mark.parametrize("status", [400, 504])
 def test_failed_fetch_leaves_no_frame_behind(status):
     # A frame kept alive by a traceback cycle would hold the features merged so far.
