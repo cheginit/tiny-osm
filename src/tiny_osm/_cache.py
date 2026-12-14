@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tiny_osm._logging import logger
+from tiny_osm._transport import json_error
 from tiny_osm.exceptions import ValidationError
 
 _CACHE_ENV = "TINY_OSM_CACHE_DIR"
@@ -49,9 +50,9 @@ def load(cache_dir: Path, key: str) -> dict[str, Any] | None:
     except (OSError, ValueError) as exc:
         logger.warning(f"ignoring unreadable cache file {path}: {exc}")
         return None
-    if isinstance(data, dict) and isinstance(data.get("elements"), list):
+    if (error := json_error(data)) is None:
         return data
-    logger.warning(f"ignoring cache file {path} without an elements list")
+    logger.warning(f"ignoring cache file {path}: {error}")
     return None
 
 
