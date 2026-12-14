@@ -86,6 +86,30 @@ def _undecodable_429(_req: httpx2.Request) -> httpx2.Response:
     )
 
 
+class _FailingClose(httpx2.SyncByteStream):
+    def close(self) -> None:
+        raise OSError("connection reset while closing")
+
+    def __iter__(self):
+        yield b"oops"
+
+
+def test_a_429_survives_an_error_closing_the_stream(monkeypatch):
+    monkeypatch.setattr(_transport, "_COOLDOWN_UNTIL", {})
+    backup = "https://backup.example/api/interpreter"
+    clients = {
+        _MIRROR: httpx2.Client(
+            transport=httpx2.MockTransport(lambda _r: httpx2.Response(429, stream=_FailingClose()))
+        ),
+        backup: httpx2.Client(
+            transport=httpx2.MockTransport(lambda _r: httpx2.Response(200, json={"elements": []}))
+        ),
+    }
+    with patch.dict("tiny_osm._transport._CLIENTS", clients):
+        assert fetch_one_query("q", [_MIRROR, backup]) == {"elements": []}
+    assert _transport._cooldown_left(_MIRROR) > 0
+
+
 def test_undecodable_429_from_interpreter_starts_the_cooldown(monkeypatch):
     monkeypatch.setattr(_transport, "_COOLDOWN_UNTIL", {})
     backup = "https://backup.example/api/interpreter"
