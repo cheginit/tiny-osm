@@ -654,8 +654,9 @@ class _Contacts:
         self.outers = outers
         self.snap = crossings is not None
         self.takes = _in_pixel if self.snap else _on_segment
-        # Points to insert in an edge, each with its source ring.
-        self.splits: dict[_Edge, list[tuple[_Point, int]]] = defaultdict(list)
+        # Points to insert in an edge, each with a source ring.  The rings are all kept when
+        # snap rounding, so each edge then holds each hot pixel once, with its own ring.
+        self.splits: dict[_Edge, set[tuple[_Point, int]]] = defaultdict(set)
         # Ring pairs (a <= b) that touch or cross; (a, a) when a ring touches itself.
         self.links: set[tuple[int, int]] = set()
         # The rings through each vertex that two rings share.
@@ -665,12 +666,12 @@ class _Contacts:
         # The edges that properly cross, their rounded crossing, and whether it is exact.
         self.crossings: list[_Crossing] = []
         # The rounded crossings on each edge.
-        self.hot: dict[_Edge, list[_Point]] = defaultdict(list)
+        self.hot: dict[_Edge, set[_Point]] = defaultdict(set)
         for e, f, point, _ in crossings or []:
-            self.hot[e].append(point)
-            self.hot[f].append(point)
-            self.splits[e].append((point, f[0]))
-            self.splits[f].append((point, e[0]))
+            self.hot[e].add(point)
+            self.hot[f].add(point)
+            self.splits[e].add((point, e[0]))
+            self.splits[f].add((point, f[0]))
             self.links.add((min(e[0], f[0]), max(e[0], f[0])))
 
     def _insert(self, first: _RingEdge, second: _RingEdge) -> bool:
@@ -679,7 +680,7 @@ class _Contacts:
         found = False
         for q in (q1, q2, *self.hot[b, eb]) if self.snap else (q1, q2):
             if q not in (p1, p2) and self.takes(q, p1, p2):
-                self.splits[a, ea].append((q, b))
+                self.splits[a, ea].add((q, a if self.snap else b))
                 if a < self.outers:
                     self.on[b].add(q)
                 found = True
@@ -702,8 +703,8 @@ class _Contacts:
             exact = _on_segment(point, p1, p2) and _on_segment(point, q1, q2)
             self.crossings.append(((a, ea), (b, eb), point, exact))
             if exact:
-                self.splits[a, ea].append((point, b))
-                self.splits[b, eb].append((point, a))
+                self.splits[a, ea].add((point, b))
+                self.splits[b, eb].add((point, a))
             link = True
         if link:
             self.links.add((min(a, b), max(a, b)))
@@ -755,7 +756,7 @@ class _Contacts:
         """Mark *point*, a vertex of *rings*, for insertion in *edge*, which it lies inside."""
         r = edge[0]
         for b in rings:
-            self.splits[edge].append((point, b))
+            self.splits[edge].add((point, b))
             self.links.add((min(r, b), max(r, b)))
             if r < self.outers and r != b:
                 self.on[b].add(point)
