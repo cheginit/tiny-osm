@@ -904,3 +904,27 @@ def test_column_of_holes_places_in_linear_time():
     polygons = _build_polygons([shell], holes, 1)
     assert time.perf_counter() - start < 1.0
     assert len(polygons[0]) == 16001
+
+
+def test_holes_of_two_shells_sharing_an_edge_stay_apart():
+    left = _member("outer", [(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)], ref=1)
+    right = _member("outer", [(2, 0), (4, 0), (4, 2), (2, 2), (2, 0)], ref=2)
+    left_hole = _member("inner", [(2, 0), (2, 2), (1, 1), (2, 0)], ref=3)
+    right_hole = _member("inner", [(2, 0), (3, 1), (2, 2), (2, 0)], ref=4)
+    rel = {"type": "relation", "id": 17, "tags": {"type": "multipolygon"}}
+    feat = _relation_to_feature({**rel, "members": [left, right, left_hole, right_hole]})
+    assert feat is not None
+    polygons = feat["geometry"]["coordinates"]
+    assert [len(p) for p in polygons] == [1, 1]
+    assert sum(_signed_area(p[0]) for p in polygons) == 6
+
+
+def test_holes_filling_their_shell_leave_no_whole_shell_around_an_island():
+    shell = _member("outer", [(0, 0), (4, 0), (4, 2), (0, 2), (0, 0)], ref=1)
+    left = _member("inner", [(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)], ref=2)
+    right = _member("inner", [(2, 0), (4, 0), (4, 2), (2, 2), (2, 0)], ref=3)
+    island = _member("outer", [(0.5, 0.5), (1.5, 0.5), (1.5, 1.5), (0.5, 1.5), (0.5, 0.5)], ref=4)
+    rel = {"type": "relation", "id": 18, "tags": {"type": "multipolygon"}}
+    feat = _relation_to_feature({**rel, "members": [shell, left, right, island]})
+    assert feat is not None
+    assert all(_signed_area(p[0]) < 8 for p in feat["geometry"]["coordinates"])
