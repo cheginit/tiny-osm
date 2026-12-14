@@ -52,8 +52,7 @@ def _rings_by_role(relation: dict[str, Any]) -> tuple[list[Polygon], list[Polygo
         ways[member["role"] or "outer"].append(_coords_from_geometry(member["geometry"]))
     polygons: dict[str, list[Polygon]] = {}
     for role, role_ways in ways.items():
-        rings, nested = _assemble_rings(role_ways)
-        areas = [shapely.make_valid(Polygon(r)) for r in [*rings, *(loop for loop, _ in nested)]]
+        areas = [shapely.make_valid(Polygon(r)) for r in _assemble_rings(role_ways)]
         polygons[role] = [p for p in areas if not p.is_empty]
     return polygons["outer"], polygons["inner"]
 
