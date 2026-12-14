@@ -228,6 +228,10 @@ class TestWayToFeature:
 # ---------------------------------------------------------------------------
 
 
+_SQUARE = [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)]
+_LINE = [(0, 0), (4, 4)]
+
+
 def _member(role: str, coords: list[tuple[float, float]], *, ref: int = 0) -> dict:
     """Multipolygon relation member with inline geometry (as from `out geom;`)."""
     return {
@@ -815,6 +819,20 @@ class TestElementsToFeatures:
         for order in ([complete], [complete, incomplete], [incomplete, complete]):
             fc = elements_to_features([{"elements": [el]} for el in order])
             assert fc["features"] == []
+
+    @pytest.mark.parametrize(
+        ("outers", "features"),
+        [([_LINE, _LINE], 0), ([_SQUARE, _SQUARE, [(4, 4), (6, 6)]], 1)],
+        ids=["doubled open path", "doubled ring and a stray path"],
+    )
+    def test_complete_copy_wins_only_when_every_outer_edge_cancels(self, outers, features):
+        rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
+        complete = {**rel, "members": [_member("outer", w, ref=i) for i, w in enumerate(outers)]}
+        hole = {**_member("inner", [(1, 1), (2, 1), (2, 2), (1, 1)], ref=9), "geometry": [None]}
+        incomplete = {**rel, "members": [_member("outer", _SQUARE), hole]}
+        for order in ([complete, incomplete], [incomplete, complete]):
+            fc = elements_to_features([{"elements": [el]} for el in order])
+            assert len(fc["features"]) == features
 
     @pytest.mark.parametrize(
         "members",
