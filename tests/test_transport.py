@@ -18,9 +18,15 @@ from tiny_osm._transport import (
     _overpass_pause,
     _read_answer,
     fetch_one_query,
+    resolve_servers,
 )
 
 _MIRROR = "https://overpass-api.de/api/interpreter"
+
+
+def test_fragment_is_dropped_and_query_kept():
+    servers = [f"{_MIRROR}#a", f"{_MIRROR}#b", f"{_MIRROR}?x=1#c"]
+    assert resolve_servers(servers) == [_MIRROR, f"{_MIRROR}?x=1"]
 
 
 def _mock_status(text: str) -> MagicMock:
