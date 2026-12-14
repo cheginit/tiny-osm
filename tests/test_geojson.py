@@ -1242,6 +1242,15 @@ def test_shells_whose_boxes_all_overlap_assemble_in_linear_time(shells, n, parts
     _grows_linearly(run, n)
 
 
+def _assert_holes_inside_their_shells(polygons: list[list[list[tuple[float, float]]]]) -> None:
+    """Each hole lies inside the shell it was given to, checked by an independent library."""
+    from shapely.geometry import Polygon
+
+    for shell, *holes in polygons:
+        outer = Polygon(shell)
+        assert all(outer.contains(Polygon(hole)) for hole in holes)
+
+
 def test_holes_of_shells_whose_boxes_all_overlap_place_in_linear_time():
     """800 triangles that share a vertex, each around a hole, stay linear."""
 
@@ -1253,6 +1262,7 @@ def test_holes_of_shells_whose_boxes_all_overlap_place_in_linear_time():
         scaled = [[(x / 1e4, y / 1e4) for x, y in r] for r in [*shells, *holes]]
         polygons, elapsed = _timed(scaled[:n], scaled[n:])
         assert [len(p) for p in polygons] == [2] * n
+        _assert_holes_inside_their_shells(polygons)
         return elapsed
 
     _grows_linearly(run, 800)
@@ -1404,7 +1414,9 @@ def test_inner_rings_by_shells_sharing_a_vertex_place_with_no_containment_test(m
     fill = _geojson._EvenOdd(shells, holes, 1)
     assert fill.swept
     assert all(fill.kept)
-    assert [len(p) for p in fill.polygons()] == [2] * n
+    polygons = fill.polygons()
+    assert [len(p) for p in polygons] == [2] * n
+    _assert_holes_inside_their_shells(polygons)
     assert calls == 0
 
 
