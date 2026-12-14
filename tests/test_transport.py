@@ -280,13 +280,13 @@ class TestOverpassPause:
         mock_sleep.assert_not_called()
 
     def test_slot_line_follows_rate_limit_without_announced_endpoint(self):
-        status = "Connected as: 1\nCurrent time: T\nRate limit: 2\n2 slots available now.\nCurrently running queries:"
+        status = "Connected as: 1\nCurrent time: T\nRate limit: 2\n0 slots available now."
         with (
             self._patch_client_get(return_value=_mock_status(status)),
             patch("tiny_osm._transport.time.sleep") as mock_sleep,
         ):
             _overpass_pause(_MIRROR, set())
-        mock_sleep.assert_not_called()
+        assert mock_sleep.call_count == _transport._STATUS_POLL_MAX
 
     def test_server_without_interpreter_path_skips_status(self):
         mock_client = MagicMock(spec=httpx2.Client)
