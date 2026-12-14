@@ -408,3 +408,10 @@ def test_edges_on_one_line_cross_another_edge_at_one_point_in_a_sweep():
         got, expected = _notch_fill(_box(1.5, a, 2, b), _box(0.25, y, 3.75, z))
         assert got.is_valid, shapely.is_valid_reason(got)
         assert got.area == pytest.approx(expected.area, abs=1e-9)
+
+
+def test_thin_triangle_at_osm_precision_keeps_its_area():
+    triangle = _close([(100, 40), (100.025, 40.0249999), (100.0250001, 40.025)])
+    feature = _relation_to_feature(_relation([("outer", triangle)]))
+    assert feature is not None
+    assert shape(feature["geometry"]).area == pytest.approx(Polygon(triangle).area, rel=1e-6)

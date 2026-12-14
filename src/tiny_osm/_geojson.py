@@ -417,19 +417,22 @@ _Point = tuple[float, float]
 _Box = tuple[float, float, float, float]
 
 
-def _on_segment(p: list[float], a: list[float], b: list[float]) -> bool:
+def _on_segment(p: list[float], a: list[float], b: list[float], *, slack: bool) -> bool:
     """Return ``True`` if *p* lies on segment *a*-*b*.
 
-    *p* must lie in the segment's box; its distance from the line may be a few ulps, as a
-    point computed on a sloping edge rounds to.
+    *p* must lie in the segment's box.  With *slack*, its distance from the line may be a
+    few ulps, as a point computed on a sloping edge rounds to; without, it must be exact.
     """
     (x, y), (x0, y0), (x1, y1) = p, a, b
-    return (
-        min(x0, x1) <= x <= max(x0, x1)
-        and min(y0, y1) <= y <= max(y0, y1)
-        and abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
-        <= (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50
-    )
+    if not (min(x0, x1) <= x <= max(x0, x1) and min(y0, y1) <= y <= max(y0, y1)):
+        return False
+    cross = abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
+    if cross > (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50:
+        return False
+    if slack:
+        return True
+    (x, y), (x0, y0), (x1, y1) = (map(Fraction, q) for q in (p, a, b))
+    return (x1 - x0) * (y - y0) == (y1 - y0) * (x - x0)
 
 
 def _ring_box(ring: _Ring) -> _Box:
@@ -539,7 +542,8 @@ class _Contacts:
         (a, ea, p1, p2), (b, _, q1, q2) = first, second
         found = False
         for q in (q1, q2):
-            if q not in (p1, p2) and _on_segment(q, p1, p2):
+            # A ring's own vertices are input, so only another ring's need the slack.
+            if q not in (p1, p2) and _on_segment(q, p1, p2, slack=a != b):
                 self.splits[a, ea].append((q, b))
                 self.on[b, a].add((q[0], q[1]))
                 found = True
