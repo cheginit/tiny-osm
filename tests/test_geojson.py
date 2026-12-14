@@ -1802,6 +1802,23 @@ def test_way_with_node_ids_reads_its_coordinates_once(monkeypatch, tags):
     assert calls == {"_coords_from_geometry": 1, "_jumps": 1}
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["eastward", "westward"])
+def test_line_and_area_cut_round_the_crossing_alike(reverse):
+    """The edge crosses at latitude 6.5e-7, which rounds half up in either direction."""
+    edge = [(179.0, 0.0000001), (-179.0, 0.0000012)]
+    line = _way_to_feature(_way(*(edge[::-1] if reverse else edge)))
+    ring = [*edge, (-179.0, 1.0), (179.0, 1.0), edge[0]]
+    area = _way_to_feature(_way(*(ring[::-1] if reverse else ring), tags={"natural": "water"}))
+    assert line is not None
+    assert area is not None
+    crossing = [
+        lat for part in line["geometry"]["coordinates"] for lon, lat in part if abs(lon) == 180
+    ]
+    assert crossing == [0.0000007, 0.0000007]
+    vertices = {tuple(p) for part in area["geometry"]["coordinates"] for r in part for p in r}
+    assert {(180.0, 0.0000007), (-180.0, 0.0000007)} <= vertices
+
+
 def test_relation_split_on_the_antimeridian_keeps_its_rings():
     """OSM splits a feature at +/-180 with nodes on the meridian, which needs no cut."""
     west = [(179.9, 0.0), (180.0, 0.0), (180.0, 1.0), (179.9, 1.0), (179.9, 0.0)]
