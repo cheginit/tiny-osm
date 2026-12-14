@@ -32,6 +32,12 @@ def test_fragment_is_dropped_and_query_kept():
     assert resolve_servers(servers) == [_MIRROR, f"{_MIRROR}?x=1"]
 
 
+@pytest.mark.parametrize("servers", [[None], [_MIRROR, None], [b"https://osm.example"], 123])
+def test_non_string_server_is_rejected(servers):
+    with pytest.raises(ValidationError, match="sequence of URLs"):
+        resolve_servers(servers)
+
+
 def test_empty_path_is_the_root_path():
     assert resolve_servers(["https://osm.example", "https://osm.example/"]) == [
         "https://osm.example/"

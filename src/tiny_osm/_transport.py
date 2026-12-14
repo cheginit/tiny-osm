@@ -11,7 +11,7 @@ import ipaddress
 import os
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 import httpx2
@@ -117,7 +117,11 @@ def resolve_servers(servers: Sequence[str] | None) -> list[str]:
     if servers is None:
         env = os.environ.get(_SERVERS_ENV, "")
         servers = env.split(",") if env.strip() else _OVERPASS_MIRRORS
-    stripped = [s.strip() for s in ([servers] if isinstance(servers, str) else servers)]
+    entries = [servers] if isinstance(servers, str) else servers
+    if not isinstance(entries, Iterable) or not all(isinstance(s, str) for s in entries):  # pyright: ignore[reportUnnecessaryIsInstance] - untyped callers
+        msg = f"servers must be a URL or a sequence of URLs, got {servers!r}"
+        raise ValidationError(msg)
+    stripped = [s.strip() for s in entries]
     # Normalized URLs key the clients and cooldowns, so two spellings of one server
     # share a single 429 cooldown.
     resolved = list(dict.fromkeys(_normalize_server(s) for s in stripped if s))
