@@ -1258,6 +1258,8 @@ class _EvenOdd:
         above: dict[_Edge, _State] = {}
         states: dict[_Point, _State] = {}
         for x in sorted(vertices.keys() | queries.keys()):
+            for *_, r, k in sweep.ends.get(x, ()):
+                del above[r, k]  # keeps one state per edge on the line
             sweep.advance(x)
             for v in sorted(vertices.get(x, ())):
                 below, through = sweep.around(v)
