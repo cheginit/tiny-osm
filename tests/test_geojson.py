@@ -1441,6 +1441,46 @@ def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
     _grows_linearly(run, 8000)
 
 
+def test_point_location_memory_tracks_the_edges_on_the_sweep_line(monkeypatch):
+    """A comb of 2,000 edges inside 80 nested rings keeps states only for edges on the line."""
+    import tracemalloc
+
+    from tiny_osm import _geojson
+
+    touching, locate = _geojson._touching_boxes, _geojson._EvenOdd._locate
+    peaks: list[int] = []
+
+    def measured(self: _EvenOdd, members: list[int], points: list) -> dict:
+        start = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
+        states = locate(self, members, points)
+        peaks.append(tracemalloc.get_traced_memory()[1] - start)
+        return states
+
+    monkeypatch.setattr(
+        _geojson, "_touching_boxes", lambda b, *, bounded=False: None if bounded else touching(b)
+    )
+    monkeypatch.setattr(_geojson._EvenOdd, "_locate", measured)
+
+    def peak(depth: int, n: int = 2000) -> int:
+        rings = [
+            [(-i, -i), (n + i, -i), (n + i, i), (-i, i), (-i, -i)] for i in range(2, depth + 2)
+        ]
+        rings.append([(0, 0), (n, 0), *[(x, 1) for x in range(n, -1, -1)], (0, 0)])
+        peaks.clear()
+        tracemalloc.start()
+        try:
+            fill = _EvenOdd(rings, [], 1)
+            assert len(fill.polygons()) == depth // 2 + 1
+        finally:
+            tracemalloc.stop()
+        assert fill.swept
+        return max(peaks)
+
+    # Every comb edge holding a state as deep as the nesting would take 3x as much at 80.
+    assert peak(80) < 1.5 * peak(20)
+
+
 def test_snap_rounding_stores_each_pixel_once_per_edge(monkeypatch):
     """Copies of two triangles that cross off the grid keep linear storage, not cubic."""
     from tiny_osm import _geojson
