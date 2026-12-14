@@ -17,10 +17,13 @@ import shapely
 from shapely.geometry import LinearRing, LineString, MultiPolygon, Point, Polygon, shape
 
 from tiny_osm._geojson import (
-    _assemble_rings,
-    _coords_from_geometry,
-    _grid_way,
+    _angle_key,
+    _node,
+    _paths,
+    _relation_fill,
     _relation_to_feature,
+    _relation_ways,
+    _Walks,
 )
 
 if TYPE_CHECKING:
@@ -60,20 +63,25 @@ def _area(ring: _Grid) -> Any:
     return shapely.union_all([p for p in parts if p.geom_type in ("Polygon", "MultiPolygon")])
 
 
+def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Grid], list[_Grid]]:
+    """The outer and the inner rings that the code fills, in grid units."""
+    fill = _relation_fill(relation)
+    rings = [] if fill is None else fill.rings
+    n = 0 if fill is None else fill.outers
+    return rings[:n], rings[n:]
+
+
 def _rings_by_role(
     relation: dict[str, Any],
 ) -> tuple[list[tuple[Polygon, _Grid]], list[tuple[Polygon, _Grid]]]:
     """The outer and the inner areas with their rings, in grid units."""
-    ways: dict[str, list[_Grid]] = {"outer": [], "inner": []}
-    for member in relation["members"]:
-        way = _grid_way(_coords_from_geometry(member["geometry"]))
-        ways[member["role"] or "outer"].append(way)
 
-    def areas(role: str) -> list[tuple[Polygon, _Grid]]:
-        pairs = [(_area(r), r) for r in _assemble_rings(ways[role])]
+    def areas(rings: list[_Grid]) -> list[tuple[Polygon, _Grid]]:
+        pairs = [(_area(r), r) for r in rings]
         return [(p, r) for p, r in pairs if not p.is_empty]
 
-    return areas("outer"), areas("inner")
+    outers, inners = _relation_rings(relation)
+    return areas(outers), areas(inners)
 
 
 def _shared_graph(rings: list[_Grid]) -> dict[Any, set[Any]]:
@@ -187,12 +195,8 @@ def _snap_slack(relation: dict[str, Any]) -> float:
 
     Rounding crossings to the grid moves each edge less than a unit, and the fill by less.
     """
-    ways: dict[str, list[list[tuple[int, int]]]] = {"outer": [], "inner": []}
-    for member in relation["members"]:
-        role = member.get("role") or "outer"
-        if role in ways:
-            ways[role].append(_grid_way(_coords_from_geometry(member["geometry"])))
-    rings = [ring for role_ways in ways.values() for ring in _assemble_rings(role_ways)]
+    outers, inners = _relation_rings(relation)
+    rings = outers + inners
     vertices = {p for ring in rings for p in ring}
     lines = [LineString(ring) for ring in rings]
     noded = shapely.get_coordinates(shapely.union_all(lines)).tolist()
@@ -931,3 +935,142 @@ def test_repeated_and_snapped_points_add_no_edge(way):
         feature = _relation_to_feature(_relation(variant))
         assert feature is not None
         assert shape(feature["geometry"]).area == 16
+
+
+# ---------------------------------------------------------------------------
+# Edges that overlap or repeat cancel by parity before stitching
+# ---------------------------------------------------------------------------
+
+
+def _orders_and_directions(members: list[tuple[str, _Coords]]) -> list[list[tuple[str, _Coords]]]:
+    """*members* in every order, each way forward or reversed."""
+    return [
+        [(role, way[::-1] if mask >> i & 1 else way) for i, (role, way) in enumerate(order)]
+        for order in permutations(members)
+        for mask in range(1 << len(order))
+    ]
+
+
+def _one_output(variants: list[list[tuple[str, _Coords]]], area: float) -> None:
+    """Every variant gives the first one's output, which matches the reference and *area*."""
+    first = _relation_to_feature(_relation(variants[0]))
+    assert first is not None
+    assert shape(first["geometry"]).area == pytest.approx(area)
+    for variant in variants:
+        relation = _relation(variant)
+        assert _relation_to_feature(relation) == first
+        _check(relation, _reference(relation))
+
+
+def _grid_ways(members: list[tuple[str, _Coords]], role: str) -> list[_Grid]:
+    return [[(round(x * 1e7), round(y * 1e7)) for x, y in way] for r, way in members if r == role]
+
+
+def _ring_edges(rings: list[_Grid]) -> set[tuple[tuple[int, int], tuple[int, int]]]:
+    return {(min(p, q), max(p, q)) for ring in rings for p, q in pairwise(ring)}
+
+
+def _odd_edges_without_bridges(ways: list[_Grid]) -> set[tuple[tuple[int, int], tuple[int, int]]]:
+    """The edges of *ways* cut at every vertex inside them, kept when given an odd number of
+    times, without the edges whose ends fall apart when they go."""
+    points = {p for way in ways for p in way}
+    count: dict[tuple[tuple[int, int], tuple[int, int]], int] = {}
+    for way in ways:
+        for a, b in pairwise(way):
+            line = LineString([a, b])
+            inside = [p for p in points if p not in (a, b) and line.intersects(Point(p))]
+            cut = [a, *sorted(inside, key=lambda p: Point(a).distance(Point(p))), b]
+            for p, q in pairwise(cut):
+                edge = (min(p, q), max(p, q))
+                count[edge] = count.get(edge, 0) + 1
+    odd = {edge for edge, k in count.items() if k % 2}
+
+    def joined(edges: set[Any], a: Any, b: Any) -> bool:
+        seen, todo = {a}, [a]
+        while todo:
+            p = todo.pop()
+            for q in {v for e in edges if p in e for v in e} - seen:
+                seen.add(q)
+                todo.append(q)
+        return b in seen
+
+    return {e for e in odd if joined(odd - {e}, *e)}
+
+
+_ON_ONE_RAY = [
+    ("outer", [(0, 0), (1, 0), (1, 2), (3, 2), (4, 0)]),
+    ("outer", [(0, 0), (2, 0), (4, 0)]),
+    ("outer", [(0, 0), (0, 4), (4, 4), (4, 0)]),
+]
+
+
+def test_paths_leaving_a_vertex_on_one_ray_give_one_fill():
+    """Two paths leave (0, 0) eastward; their shared stretch cancels before any walk."""
+    (_, p), (_, q), r = _ON_ONE_RAY
+    closed = p + q[::-1][1:]
+    variants = _orders_and_directions(_ON_ONE_RAY)
+    variants += [[("outer", closed), r], [("outer", closed[::-1]), r]]
+    _one_output(variants, 5)
+    outers, _ = _relation_rings(_relation(_ON_ONE_RAY))
+    assert _ring_edges(outers) == _odd_edges_without_bridges(_grid_ways(_ON_ONE_RAY, "outer"))
+
+
+def test_doubled_path_fills_alike_however_its_ways_split():
+    a, b, c = (2, 0), (2, 2), (0, 0)
+    sides = [("outer", [a, c, (0, 2), b]), ("outer", [a, b]), ("outer", [a, (5, 0), (5, 2), b])]
+    spur = [c, (-1, 0), (-2, 0)]
+    whole = [*sides, ("outer", spur), ("outer", spur)]
+    split = [*sides, ("outer", spur), ("outer", spur[:2]), ("outer", spur[1:])]
+    _one_output([whole, *_stitch_variants(split)], 6)
+
+
+def _straight_run(ring: _Coords, k: int) -> _Coords:
+    """The longest stretch of *ring* from vertex *k* along one axis."""
+    for axis in (0, 1):
+        m = k
+        while m + 1 < len(ring) and ring[m + 1][axis] == ring[k][axis]:
+            m += 1
+        if m > k:
+            return ring[k : m + 1]
+    return ring[k : k + 2]
+
+
+def _assert_angles_are_distinct(relation: dict[str, Any]) -> None:
+    """No two paths leave a junction on one ray once the ways are noded."""
+    outer_ways, inner_ways = _relation_ways(relation)
+    noded = _node([*outer_ways, *inner_ways], len(outer_ways))[0]
+    for ways in (noded[: len(outer_ways)], noded[len(outer_ways) :]):
+        paths, _ = _paths(ways)
+        for p, ends in _Walks(paths).at.items():
+            key = _angle_key(p)
+            firsts = [paths[e >> 1][1] if e % 2 == 0 else paths[e >> 1][-2] for e in ends]
+            assert all(key(a) < key(b) for a, b in pairwise(firsts))
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_doubled_paths_and_spurs_fill_alike_in_every_split(seed):
+    """Random rings, with stretches given twice, once whole and once at the ring's vertices."""
+    rng = random.Random(seed)
+    for _ in range(25):
+        outers, inners = _grid(rng)
+        rings = [("outer", r) for r in outers] + [("inner", r) for r in inners]
+        straight: list[tuple[str, _Coords]] = []
+        detailed: list[tuple[str, _Coords]] = []
+        for role, ring in rings:
+            if rng.random() < 0.5:
+                run = _straight_run(ring, rng.randrange(len(ring) - 1))
+                straight += [(role, [run[0], run[-1]])] * 2
+                detailed += [(role, [run[0], run[-1]]), (role, run[::-1])]
+            if rng.random() < 0.3:
+                x, y = ring[rng.randrange(len(ring) - 1)]
+                spur = (role, [(x, y), (x + 0.3125, y - 0.6875)])
+                straight.append(spur)
+                detailed.append(spur)
+        first = [(role, w) for role, ring in rings for w in _split(rng, ring)] + straight
+        second = [(role, w) for role, ring in rings for w in _split(rng, ring)] + detailed
+        second = [(role, w[::-1] if rng.random() < 0.5 else w) for role, w in second]
+        rng.shuffle(second)
+        relation = _relation(first)
+        _check(relation, _reference(relation))
+        assert _relation_to_feature(_relation(second)) == _relation_to_feature(relation)
+        _assert_angles_are_distinct(relation)

@@ -1544,6 +1544,28 @@ def test_rings_joined_by_bridges_assemble_in_linear_time():
     _grows_linearly(run, 8000)
 
 
+def test_overlapping_and_doubled_paths_cancel_in_linear_time():
+    """A row of squares under a path given twice with other vertices, each top doubled."""
+
+    def run(n: int) -> float:
+        members = []
+        for i in range(n):
+            x = 2 * i / 1e3
+            square = [(x, 0), (x + 1e-3, 0), (x + 1e-3, 1e-3), (x, 1e-3), (x, 0)]
+            members += [_member("outer", square), *[_member("outer", square[2:4])] * 2]
+        halves = [(k / 2e3, 0.0) for k in range(4 * n + 1)]
+        members += [_member("outer", halves), _member("outer", halves[::-2])]
+        rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
+        start = time.perf_counter()
+        feature = _relation_to_feature(rel)
+        elapsed = time.perf_counter() - start
+        assert feature is not None
+        assert len(feature["geometry"]["coordinates"]) == n
+        return elapsed
+
+    _grows_linearly(run, 4000)
+
+
 def test_huge_ring_with_spurs_needs_no_recursion():
     """200,000 vertices with spurs make a search deeper than Python's recursion limit."""
     n = 100_000

@@ -298,23 +298,48 @@ def _loops(chain: _Ring) -> list[_Ring]:
     return [ring for ring in _split_at_repeats(chain) if _is_closed(ring)]
 
 
-def _pieces(ways: list[_Ring]) -> tuple[list[_Ring], set[_Point]]:
-    """*ways* cut at their junctions, and the junctions: vertices with other than two edge ends.
+def _odd_edges(ways: list[_Ring]) -> list[_Ring]:
+    """The edges that an odd number of *ways* hold, once each, as ways.
 
-    A point repeated in a row counts once.
+    Edges given twice cancel, as they do in the even-odd fill, so on noded ways (see
+    `_node`) overlapping and repeated paths leave one edge set, however the members split
+    them.
+    """
+    count = Counter((p, q) if p < q else (q, p) for way in ways for p, q in pairwise(way))
+    odd: list[_Ring] = []
+    for way in ways:
+        chain = [way[0]]
+        for p, q in pairwise(way):
+            edge = (p, q) if p < q else (q, p)
+            if p != q and count[edge] % 2:
+                count[edge] = 0  # the first copy stands for the rest
+                chain.append(q)
+            elif p != q:
+                odd += [chain] if len(chain) > 1 else []
+                chain = [q]
+        odd += [chain] if len(chain) > 1 else []
+    return odd
+
+
+def _pieces(ways: list[_Ring]) -> tuple[list[_Ring], set[_Point]]:
+    """The odd edges of *ways* (see `_odd_edges`) cut at their junctions, and the junctions.
+
+    A junction is a vertex with other than two edge ends.  A point repeated in a row counts
+    once.
     """
     ways = [way for way in ways if len(way) > 1]
     ends = Counter(p for way in ways for p in (way[0], way[-1]))
-    if len(set().union(*ways)) == sum(map(len, ways)) - 2 * len(ways) + len(ends) and all(
-        way[0] != way[1] and way[-2] != way[-1] for way in ways
+    twos = [(p, q) if p < q else (q, p) for p, q in (way for way in ways if len(way) == 2)]
+    if (
+        len(set().union(*ways)) == sum(map(len, ways)) - 2 * len(ways) + len(ends)
+        and all(way[0] != way[1] and way[-2] != way[-1] for way in ways)
+        and len(set(twos)) == len(twos)
     ):
-        # No point repeats but where ways end, so only ends can be junctions.
+        # No point repeats but where ways end, so no edge repeats and only ends can be junctions.
         junction = {p for p, k in ends.items() if k != 2}
         pieces = ways
     else:
-        ways = [
-            w for way in ways if len(w := [way[0], *(q for p, q in pairwise(way) if q != p)]) > 1
-        ]
+        ways = _odd_edges(ways)
         degree: Counter[_Point] = Counter()
         for way in ways:
             degree.update(way)
@@ -486,7 +511,7 @@ class _Walks:
                 return pts
             e = self.right_of(e ^ 1)
 
-    def rings(self, relation_id: int, role: str) -> list[_Ring]:
+    def rings(self, relation_id: int, role: str, *, log: bool = True) -> list[_Ring]:
         rings: list[_Ring] = []
         for start in sorted(self.at):
             i = self.slot[self.at[start][0]]
@@ -497,28 +522,34 @@ class _Walks:
                 if chain[-1] != start and self.free[start]:
                     chain = [*self.walk(self.right_of(self.slots[i]), None)[:0:-1], *chain]
                 rings += _loops(chain)
-                if chain[0] != chain[-1]:
+                if log and chain[0] != chain[-1]:
                     logger.debug(
                         f"relation {relation_id}: dropped an open {role} path of {len(chain)} points"
                     )
         return rings
 
 
-def _assemble_rings(ways: list[_Ring], relation_id: int = 0, role: str = "outer") -> list[_Ring]:
-    """Stitch a list of way coordinate sequences into closed rings.
+def _assemble_rings(
+    ways: list[_Ring], relation_id: int = 0, role: str = "outer", *, log: bool = True
+) -> list[_Ring]:
+    """Stitch one role's noded ways (see `_node`) into closed rings.
 
-    The rings depend on the edges alone, not on member order, way direction, or where the
-    ways end.  Edges that lie on no cycle, such as a spur, are logged and dropped.  A cycle
-    through no junction is a ring, and the other paths are walked into rings by `_Walks`.
-    Each ring runs counterclockwise from its lowest vertex, and the rings come sorted.
+    The rings depend only on the edges that an odd number of ways hold, not on member
+    order, way direction, or where the ways end.  Edges that lie on no cycle, such as a
+    spur, are logged and dropped.  A cycle through no junction is a ring, and the other
+    paths are walked into rings by `_Walks`.  Each ring runs counterclockwise from its
+    lowest vertex, and the rings come sorted.  Dropped material is logged when *log* holds.
     """
     paths, cycles = _paths(ways)
     if bridges := _bridges(paths):
-        logger.debug(f"relation {relation_id}: dropped {role} paths on no ring: {len(bridges)}")
+        if log:
+            logger.debug(f"relation {relation_id}: dropped {role} paths on no ring: {len(bridges)}")
         paths, more = _paths([path for k, path in enumerate(paths) if k not in bridges])
         cycles += more
     # A cycle repeats no vertex, so one of four points has three distinct ones.
-    rings = [cycle for cycle in cycles if len(cycle) > 3] + _Walks(paths).rings(relation_id, role)
+    rings = [cycle for cycle in cycles if len(cycle) > 3] + _Walks(paths).rings(
+        relation_id, role, log=log
+    )
     return sorted(map(_from_lowest, rings))
 
 
@@ -683,6 +714,7 @@ class _Chains:
                 self._add(ring, start, k, kind)
                 kind, start = (x1 > x0, y1 > y0), k
         self._add(ring, start, len(ring) - 1, kind)
+        self.closed = ring[0] == ring[-1]
         self.spans: _Spans | None = None
         self.scans = 0
 
@@ -692,8 +724,8 @@ class _Chains:
         Along two chains in which x rises, the one before the joint lies left of it and the
         one after it right of it; likewise for y.
         """
-        n = len(self.kinds)
-        if n < 3 or ((c - d) % n not in (1, n - 1)):
+        n, gap = len(self.kinds), abs(c - d)
+        if n < 3 or not (gap == 1 or (gap == n - 1 and self.closed)):
             return False
         (cx, cy), (dx, dy) = self.kinds[c], self.kinds[d]
         return (cx and dx) or (cy and dy)
@@ -877,11 +909,11 @@ _Crossing = tuple[_Edge, _Edge, _Point, bool]
 class _Contacts:
     """Where the *members* rings meet: vertices on edges, crossings, and touching rings.
 
-    An edge takes the vertices that lie on it and the crossings that fall on the grid.
-    Given the rings' *crossings*, the rings are snap rounded instead: each vertex and
-    rounded crossing is the center of a hot pixel, and an edge passes through the center
-    of every hot pixel it meets.  Edges then meet only at their ends or overlap whole
-    (J. D. Hobby, 1999, Practical segment intersection with finite precision output).
+    A ring may also be an open way.  An edge takes the vertices that lie on it.  Given the
+    rings' *crossings*, the rings are snap rounded: each vertex and rounded crossing is the
+    center of a hot pixel, and an edge passes through the center of every hot pixel it
+    meets.  Edges then meet only at their ends or overlap whole (J. D. Hobby, 1999,
+    Practical segment intersection with finite precision output).
     """
 
     def __init__(self, outers: int, crossings: list[_Crossing] | None = None) -> None:
@@ -936,9 +968,6 @@ class _Contacts:
             # A crossing on the grid lies on both edges; one off it needs snap rounding.
             exact = _on_segment(point, p1, p2) and _on_segment(point, q1, q2)
             self.crossings.append(((a, ea), (b, eb), point, exact))
-            if exact:
-                self.splits[a, ea].add((point, b))
-                self.splits[b, eb].add((point, a))
             link = True
         if link:
             self.links.add((min(a, b), max(a, b)))
@@ -1035,6 +1064,18 @@ class _Contacts:
                 self._touch((r, k), p, at[p])
         return True
 
+    def shared(self, rings: list[_Ring], members: Iterable[int]) -> dict[_Point, list[int]]:
+        """Record the vertices that rings share, and return the rings through each vertex."""
+        at: dict[_Point, list[int]] = defaultdict(list)
+        for r in members:
+            ring = rings[r]
+            for p in ring[:-1] if ring[0] == ring[-1] else ring:
+                at[p].append(r)
+        for p, rs in at.items():
+            if len(rs) > 1:
+                self._share(p, rs)
+        return at
+
     def swept(self, rings: list[_Ring], members: Iterable[int]) -> bool:
         """Find the contacts by a sweep from left to right; False when two edges cross.
 
@@ -1042,21 +1083,19 @@ class _Contacts:
         only neighbors for a crossing (M. I. Shamos and D. Hoey, 1976, Geometric
         intersection problems).  With none, the edges through a vertex are neighbors too.
         """
-        at: dict[_Point, list[int]] = defaultdict(list)
+        members = list(members)
+        at = self.shared(rings, members)
         walls: dict[int, list[tuple[int, int, int, int]]] = defaultdict(list)
         sweep = _Sweep()
         for r in members:
             for k, (p, q) in enumerate(pairwise(rings[r])):
-                at[p].append(r)
                 if p[0] == q[0]:
                     walls[p[0]].append((min(p[1], q[1]), max(p[1], q[1]), r, k))
                 else:
                     sweep.add(p, q, r, k)
         columns: dict[int, list[_Point]] = defaultdict(list)
-        for p, rs in at.items():
+        for p in at:
             columns[p[0]].append(p)
-            if len(rs) > 1:
-                self._share(p, rs)
         return all(
             self._column(sweep, sorted(columns[x]), sorted(walls.get(x, [])), at)
             for x in sorted(columns)
@@ -1240,6 +1279,33 @@ def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_
     return pts
 
 
+def _node(ways: list[_Ring], outers: int) -> tuple[list[_Ring], bool]:
+    """Split each of *ways* at the vertices of its role's ways that lie inside its edges.
+
+    The first *outers* ways are outer and the rest inner.  Edges that cross stay whole for
+    the fill to handle.  Also returns whether no edges cross and no vertex lies inside an
+    edge of the other role, so the rings stitched from the noded ways meet only at shared
+    vertices.
+    """
+    chains = [_Chains(way) for way in ways]
+    everyone = range(len(ways))
+    contacts = _Contacts(outers)
+    if not contacts.boxed(chains, everyone, bounded=True):
+        contacts = _Contacts(outers)
+        if not contacts.swept(ways, everyone):
+            contacts = _Contacts(outers)
+            contacts.boxed(chains, everyone)
+    outer = [w < outers for w in everyone]
+    inner = [not o for o in outer]
+    noded = list(ways)
+    apart = not contacts.crossings
+    for (w, _), points in contacts.splits.items():
+        apart = apart and all(outer[w] == outer[source] for _, source in points)
+        if noded[w] is ways[w]:
+            noded[w] = _noded(ways[w], w, contacts, outer if outer[w] else inner)
+    return noded, apart
+
+
 def _over(edge: _Segment, rings: list[_Ring], shells: int, around: list[int | None]) -> int | None:
     """The smallest shell around the face right above *edge* (see `_enclosing`)."""
     a, _, r, k = edge
@@ -1345,17 +1411,21 @@ class _EvenOdd:
                 state ^= self.flip[o]
         return any(state)
 
-    def _find_contacts(self) -> list[list[int]]:
+    def _find_contacts(self, *, apart: bool) -> list[list[int]]:
         """Find the contacts of the rings, and return the rings whose boxes touch each ring.
 
         When the boxes overlap so heavily that comparing them takes quadratic work, a sweep
         finds the contacts and no boxes are compared.  Edges that cross stop the sweep, and
-        then the boxes are compared all the same.
+        then the boxes are compared all the same.  Rings *apart* but for shared vertices
+        need only those.
         """
         everyone, n = range(len(self.rings)), self.outers
         pairs = _touching_boxes(self.boxes, bounded=True) if len(self.rings) > 1 else []
         self.contacts = _Contacts(n)
-        if pairs is None or not self.contacts.boxed(self.chains, everyone, bounded=True):
+        if apart:
+            self.contacts.shared(self.rings, everyone)
+            self.swept = pairs is None
+        elif pairs is None or not self.contacts.boxed(self.chains, everyone, bounded=True):
             self.contacts = _Contacts(n)
             self.swept = self.contacts.swept(self.rings, everyone)
             if self.swept:
@@ -1429,14 +1499,30 @@ class _EvenOdd:
                     held[roots[i]] = all(self._covered(p, outers) for p in points)
         return [i < n or held[roots[i]] for i in range(len(self.rings))]
 
-    def __init__(self, outers: list[_Ring], inners: list[_Ring], relation_id: int) -> None:
+    def __init__(
+        self,
+        outers: list[_Ring],
+        inners: list[_Ring],
+        relation_id: int,
+        *,
+        noded: bool = True,
+        apart: bool = False,
+    ) -> None:
         self.relation_id = relation_id
         self.outers = n = len(outers)
         self.rings = rings = [*outers, *inners]
         self.chains = [_Chains(ring) for ring in rings]
         self.boxes = [_ring_box(ring) for ring in rings]
         self.swept = False
-        self.partners = self._find_contacts()
+        self.partners = self._find_contacts(apart=apart)
+        # Rings stitched from ways that `_node` has not split need it when a vertex of a role
+        # lies inside an edge of that role.
+        splits = self.contacts.splits.items()
+        self.renode = not noded and any(
+            (r < n) == (source < n) for (r, _), points in splits for _, source in points
+        )
+        if self.renode:
+            return
         # The blocks of the outer rings and of the inner rings.
         shared: list[list[int]] = []
         for m in self.contacts.meets.values():
@@ -1455,6 +1541,10 @@ class _EvenOdd:
         if not all(exact for *_, exact in crossings):
             self.contacts = _Contacts(n, crossings)
             self.contacts.boxed(self.chains, [r for r in range(len(rings)) if kept[r]])
+        else:
+            for e, f, point, _ in self.contacts.crossings:
+                self.contacts.splits[e].add((point, f[0]))
+                self.contacts.splits[f].add((point, e[0]))
 
     def _joins(self, mask: list[bool]) -> list[Sequence[int]]:
         """Rings in *mask* that touch: pairs, and the rings through each shared vertex."""
@@ -1525,29 +1615,8 @@ class _EvenOdd:
 _AREA_RELATIONS = frozenset({"multipolygon", "boundary"})
 
 
-def _without_pairs(ways: list[_Ring]) -> list[_Ring]:
-    """*ways* with each pair of identical ways, in either direction, removed.
-
-    A pair adds nothing to the even-odd fill, and left in, how it stitches with other
-    ways could change which rings exist.
-    """
-    count: dict[tuple[tuple[int, int], ...], int] = defaultdict(int)
-    keys = []
-    for way in ways:
-        key = min(tuple(way), tuple(reversed(way)))
-        keys.append(key)
-        count[key] += 1
-    kept: set[tuple[tuple[int, int], ...]] = set()
-    out = []
-    for way, key in zip(ways, keys, strict=True):
-        if count[key] % 2 and key not in kept:
-            kept.add(key)
-            out.append(way)
-    return out
-
-
-def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
-    """The outer and inner grid rings of an area relation's members; none for other relations."""
+def _relation_ways(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
+    """The outer and inner member ways of an area relation on the grid; none for other relations."""
     if (relation.get("tags") or {}).get("type") not in _AREA_RELATIONS:
         return [], []
     ways: dict[str, list[_Ring]] = {"outer": [], "inner": []}
@@ -1568,21 +1637,43 @@ def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    return (
-        _assemble_rings(_without_pairs(ways["outer"]), relation["id"], "outer"),
-        _assemble_rings(_without_pairs(ways["inner"]), relation["id"], "inner"),
-    )
+    return ways["outer"], ways["inner"]
+
+
+def _relation_fill(relation: dict[str, Any]) -> _EvenOdd | None:
+    """The even-odd fill of an area relation's rings; None when it has no outer ring.
+
+    The ways of each role are noded (see `_node`) unless their rings hold each of their
+    edges once and no vertex of a role lies inside an edge of that role, when noding would
+    change nothing.
+    """
+    outer_ways, inner_ways = _relation_ways(relation)
+    outers = _assemble_rings(outer_ways, log=False)
+    inners = _assemble_rings(inner_ways, log=False)
+    if all(
+        sum(len(ring) - 1 for ring in rings) == sum(len(way) - 1 for way in ways)
+        for rings, ways in ((outers, outer_ways), (inners, inner_ways))
+    ):
+        if not outers:
+            return None
+        fill = _EvenOdd(outers, inners, relation["id"], noded=False)
+        if not fill.renode:
+            return fill
+    n = len(outer_ways)
+    noded, apart = _node([*outer_ways, *inner_ways], n)
+    outers = _assemble_rings(noded[:n], relation["id"], "outer")
+    inners = _assemble_rings(noded[n:], relation["id"], "inner")
+    return _EvenOdd(outers, inners, relation["id"], apart=apart) if outers else None
 
 
 def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
     tags = relation.get("tags") or {}
-    outer_rings, inner_rings = _relation_rings(relation)
-    if not outer_rings:
+    if (fill := _relation_fill(relation)) is None:
         return None
     polygons = [
         # Dividing by 1e7 gives back each input float of at most 7 decimals.
         [[[x / 1e7, y / 1e7] for x, y in ring] for ring in polygon]
-        for polygon in _EvenOdd(outer_rings, inner_rings, relation["id"]).polygons()
+        for polygon in fill.polygons()
     ]
     if not polygons:
         return None
@@ -1665,7 +1756,7 @@ class FeatureMerger:
                 continue
             feature = _element_to_feature(el, node_ids=self._node_ids)
             if feature is not None or (
-                incomplete == 0 and el["type"] == "relation" and _relation_rings(el)[0]
+                incomplete == 0 and el["type"] == "relation" and _relation_fill(el) is not None
             ):
                 self._best[key] = (incomplete, feature)
             else:
