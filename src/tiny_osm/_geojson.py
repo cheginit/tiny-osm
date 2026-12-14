@@ -612,11 +612,18 @@ def _touching_boxes(boxes: list[tuple[float, float, float, float]]) -> list[tupl
     """Pairs of boxes ``(xmin, xmax, ymin, ymax)`` that overlap or touch.
 
     A sweep in x keeps the open boxes in rows about one box tall, so a box meets only the
-    open boxes in its own rows.
+    open boxes in its own rows. The sweep runs in y instead when boxes then cross fewer rows.
     """
-    heights = sorted(b[3] - b[2] for b in boxes)
-    span = max(b[3] for b in boxes) - min(b[2] for b in boxes)
-    height = max(heights[len(heights) // 2], span / len(boxes)) or 1.0
+
+    def crossings(lo: int) -> tuple[int, float]:
+        sizes = sorted(b[lo + 1] - b[lo] for b in boxes)
+        span = max(b[lo + 1] for b in boxes) - min(b[lo] for b in boxes)
+        size = max(sizes[len(sizes) // 2], span / len(boxes)) or 1.0
+        return sum(floor(b[lo + 1] / size) - floor(b[lo] / size) for b in boxes), size
+
+    (crossed, height), (crossed_in_y, width) = crossings(2), crossings(0)
+    if crossed_in_y < crossed:
+        boxes, height = [(y0, y1, x0, x1) for x0, x1, y0, y1 in boxes], width
     rows: dict[int, list[int]] = defaultdict(list)
     pairs: list[tuple[int, int]] = []
     for i in sorted(range(len(boxes)), key=lambda i: boxes[i][0]):

@@ -1027,3 +1027,28 @@ def test_hole_left_touching_a_cut_shell_at_points_is_not_placed_in_it():
     assert feat is not None
     (ring,) = feat["geometry"]["coordinates"]
     assert _signed_area(ring) == 12
+
+
+def test_tall_and_short_holes_side_by_side_place_in_linear_time():
+    """9,600 thin holes, every third 9,600 times taller than the rest, stay fast."""
+    import time
+
+    from tiny_osm._geojson import _build_polygons
+
+    n, s = 9600, 1e-4
+    holes = [
+        [
+            [2 * i * s, 0.0],
+            [(2 * i + 1) * s, 0.0],
+            [(2 * i + 1) * s, h],
+            [2 * i * s, h],
+            [2 * i * s, 0.0],
+        ]
+        for i in range(n)
+        for h in [s * (n if i % 3 == 0 else 1)]
+    ]
+    shell = [[-s, -s], [2 * n * s, -s], [2 * n * s, (n + 1) * s], [-s, (n + 1) * s], [-s, -s]]
+    start = time.perf_counter()
+    polygons = _build_polygons([shell], holes, 1)
+    assert time.perf_counter() - start < 1.0
+    assert len(polygons[0]) == n + 1
