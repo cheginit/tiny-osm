@@ -9,6 +9,7 @@ import pytest
 
 import tiny_osm
 from tiny_osm import _cache
+from tiny_osm._transport import resolve_servers
 
 _MIRROR = "https://overpass-api.de/api/interpreter"
 _BBOX = (-97.01, 30.99, -96.99, 31.01)
@@ -69,33 +70,42 @@ def test_cache_key_includes_the_servers_but_not_their_order(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "spelling",
+    ("spelling", "same_as"),
     [
-        "https://user@overpass-api.de/api/interpreter",
-        "https://user:secret@overpass-api.de/api/interpreter",
-        "https://overpass-api.de/%61pi/interpreter",
-        "https://overpass-api.de/api/interpreter#top",
+        ("https://user:@osm.example/api/interpreter", "https://user@osm.example/api/interpreter"),
+        ("https://osm.example/%61pi/interpreter", "https://osm.example/api/interpreter"),
+        ("https://osm.example/a%2fb/interpreter", "https://osm.example/a%2Fb/interpreter"),
+        ("https://osm.example/api/interpreter?r=%65u", "https://osm.example/api/interpreter?r=eu"),
     ],
 )
-def test_spellings_of_one_server_share_a_cache_entry(spelling):
-    q = '[out:json];way["highway"];out geom;'
-    assert _cache.key([spelling], q) == _cache.key([_MIRROR], q)
+def test_spellings_of_one_server_share_a_cache_entry(spelling, same_as):
+    assert _cache.key([spelling], "q") == _cache.key([same_as], "q")
 
 
-def test_other_escapes_keep_distinct_cache_entries():
-    q = "q"
-    assert _cache.key(["https://osm.example/a%2fb/interpreter"], q) == _cache.key(
-        ["https://osm.example/a%2Fb/interpreter"], q
-    )
-    assert _cache.key(["https://osm.example/a%2Fb/interpreter"], q) != _cache.key(
-        ["https://osm.example/a/b/interpreter"], q
-    )
+@pytest.mark.parametrize(
+    ("server", "other"),
+    [
+        ("https://osm.example/a%2Fb/interpreter", "https://osm.example/a/b/interpreter"),
+        ("https://osm.example/eu/%2e%2E/api", "https://osm.example/api"),
+        ("https://eu@osm.example/api", "https://world@osm.example/api"),
+        ("https://user:secret@osm.example/api", "https://user@osm.example/api"),
+    ],
+)
+def test_distinct_servers_keep_distinct_cache_entries(server, other):
+    assert _cache.key([server], "q") != _cache.key([other], "q")
 
 
 def test_cache_key_of_a_plain_server_list_is_unchanged():
     # Entries written by earlier releases must still be found.
-    servers = ["https://overpass.private.coffee/api/interpreter", _MIRROR]
-    assert _cache.key(servers, "q") == "\n".join([*sorted(servers), "", "q"])
+    servers = [
+        "https://overpass.private.coffee/api/interpreter",
+        _MIRROR,
+        "https://osm.example?region=eu",
+        "https://osm.example",
+        "https://user:pw@osm.example/api/interpreter",
+    ]
+    resolved = resolve_servers(servers)
+    assert _cache.key(resolved, "q") == "\n".join([*sorted(resolved), "", "q"])
 
 
 def test_env_variable_sets_cache_dir(posts, tmp_path, monkeypatch):

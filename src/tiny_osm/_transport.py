@@ -94,6 +94,31 @@ def _normalize_server(server: str) -> str:
     return str(url)
 
 
+_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+# "." stays escaped: a decoded %2E can form a dot segment, which names another path.
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_~")
+
+
+def _one_escape(match: re.Match[str]) -> str:
+    char = chr(int(match[1], 16))
+    return char if char in _UNRESERVED else match[0].upper()
+
+
+def server_identity(server: str) -> str:
+    """*server* as one spelling: an empty password dropped and percent escapes in one form.
+
+    Takes a URL from :func:`resolve_servers` and returns it unchanged when it has
+    neither, so cache keys of plain URLs stay as they were.
+    """
+    scheme, _, rest = server.partition("://")
+    cut = min((i for i in (rest.find("/"), rest.find("?")) if i >= 0), default=len(rest))
+    authority, tail = rest[:cut], rest[cut:]
+    userinfo, at, host = authority.rpartition("@")
+    if at and userinfo.endswith(":"):
+        authority = f"{userinfo[:-1]}@{host}"
+    return f"{scheme}://{authority}{_ESCAPE.sub(_one_escape, tail)}"
+
+
 _URL = re.compile(r"https?://[^\s'\"<>]+")
 
 

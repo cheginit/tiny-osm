@@ -155,8 +155,8 @@ def fetch(
 
     merger = FeatureMerger(node_ids=include_node_ids)
     for query in queries:
-        cache_key = _cache.key(servers, query)
-        data = None if cache is None else _cache.load(cache, cache_key)
+        cache_key = None if cache is None else _cache.key(servers, query)
+        data = None if cache is None or cache_key is None else _cache.load(cache, cache_key)
         if data is None:
             try:
                 data = fetch_one_query(query, servers)
@@ -164,7 +164,7 @@ def fetch(
                 raise OverpassError(
                     redact(str(exc).partition("\n")[0].strip()) or type(exc).__name__
                 ) from exc
-            if cache is not None:
+            if cache is not None and cache_key is not None:
                 _cache.save(cache, cache_key, data)
         merger.add(data)
 
