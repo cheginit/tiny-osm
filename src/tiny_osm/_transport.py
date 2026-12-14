@@ -69,7 +69,7 @@ def _normalize_server(server: str) -> str:
     if url.scheme not in ("http", "https") or not url.host or not 0 < (url.port or 1) < 65536:
         msg = f"server {server!r} is not an http or https URL"
         raise ValidationError(msg)
-    return str(url)
+    return str(url.copy_with(fragment=None))  # a fragment never reaches the server
 
 
 def resolve_servers(servers: Sequence[str] | None) -> list[str]:
