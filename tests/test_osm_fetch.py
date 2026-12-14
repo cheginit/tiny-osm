@@ -318,6 +318,16 @@ class TestInvalidCoordinates:
         (feature,) = self._fetch([relation(bad), relation(ring)])["features"]
         assert feature["geometry"]["type"] == "Polygon"
 
+    @pytest.mark.parametrize("bad", [{"lon": 2, "lat": None}, {"lon": 2}, {"lon": True, "lat": 1}])
+    def test_malformed_copy_after_a_good_one_is_ignored(self, bad):
+        good = [{"lon": 1, "lat": 1}, {"lon": 2, "lat": 2}]
+        copies = [
+            {"type": "way", "id": 7, "tags": {}, "geometry": g} for g in (good, [good[0], bad])
+        ]
+        node = {"type": "node", "id": 8, "tags": {"a": "b"}, **bad}
+        fc = elements_to_features([{"elements": [*copies, node]}])
+        assert [f["id"] for f in fc["features"]] == ["way/7"]
+
     def test_osm_nodes_tag_never_shows(self):
         node = {"type": "node", "id": 2, "lat": 31.0, "lon": -97.0, "tags": {"osm_nodes": "x"}}
         assert "osm_nodes" not in self._fetch([node])["features"][0]["properties"]
