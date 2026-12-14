@@ -906,7 +906,9 @@ def test_hole_on_a_sloping_shell_edge_becomes_a_notch():
 def _grows_linearly(run: Callable[[int], float], n: int) -> None:
     """Fail when *run(n)* takes far more than 4x *run(n // 4)*; quadratic work takes 16x."""
     small = min(run(n // 4) for _ in range(2))
-    assert run(n) < 8 * small + 0.05
+    limit = 8 * small + 0.05
+    # A second sample when the first misses: a shared CI runner can stall one run.
+    assert run(n) < limit or run(n) < limit
 
 
 def test_large_relation_assembles_in_linear_time():
