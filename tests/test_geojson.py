@@ -1679,7 +1679,7 @@ def _parts_west_or_east(geometry: dict) -> list[list[list[float]]]:
     for part in parts:
         xs = [x for x, _ in part]
         assert -180 <= min(xs) <= max(xs) <= 180
-        assert max(xs) <= 0 or min(xs) >= 0, part
+        assert max(xs) - min(xs) <= 180, part
     return parts
 
 
@@ -1745,6 +1745,36 @@ def test_relation_jumping_across_the_antimeridian_is_cut_there():
     assert len(_parts_west_or_east(geometry)) == 2
     assert shape(geometry).is_valid
     assert shape(geometry).area == pytest.approx(0.2 - 0.02)
+
+
+@pytest.mark.parametrize(
+    ("far", "area"),
+    [
+        ([[(-1.0, 2.0), (0.0, 2.0), (0.0, 3.0), (-1.0, 3.0), (-1.0, 2.0)]], 3),
+        ([[(-1.0, 2.0), (1.0, 2.0), (1.0, 3.0), (-1.0, 3.0)], [(-1.0, 3.0), (-1.0, 2.0)]], 4),
+    ],
+    ids=["west of 0", "across 0 in two ways"],
+)
+def test_relation_ring_far_from_the_antimeridian_keeps_its_place(far, area):
+    """A one-degree-high box 2 degrees wide that jumps across the antimeridian, and a far box."""
+    from shapely.geometry import shape
+
+    jumping = [(179.0, 0.0), (-179.0, 0.0), (-179.0, 1.0), (179.0, 1.0), (179.0, 0.0)]
+    relation = {
+        "type": "relation",
+        "id": 1,
+        "tags": {"type": "multipolygon"},
+        "members": [
+            _member("outer", jumping),
+            *(_member("outer", way, ref=k) for k, way in enumerate(far, 1)),
+        ],
+    }
+    feature = _relation_to_feature(relation)
+    assert feature is not None
+    geometry = feature["geometry"]
+    assert len(_parts_west_or_east(geometry)) == 3
+    assert shape(geometry).is_valid
+    assert shape(geometry).area == pytest.approx(area)
 
 
 def test_relation_split_on_the_antimeridian_keeps_its_rings():
