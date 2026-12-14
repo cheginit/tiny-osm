@@ -1693,13 +1693,29 @@ _HALF_TURN = 1_800_000_000
 
 
 def _east_of_180(ways: list[_Ring]) -> list[_Ring]:
-    """*ways* with negative longitudes moved 360 degrees east when a longitude jumps.
+    """*ways* moved so that each group runs unbroken across the antimeridian at x = 180.
 
-    The ways then run unbroken across the antimeridian, at x = 180 degrees.
+    Ways that share an end form a group.  When any way jumps, a group with a jump moves
+    its negative longitudes 360 degrees east, and a group with none moves whole when it
+    lies at or west of 0, so it can still meet a group with a jump.
     """
-    if not any(_jumps(way, _HALF_TURN) for way in ways):
+    jumps = [_jumps(way, _HALF_TURN) for way in ways]
+    if not any(jumps):
         return ways
-    return [[(x + 2 * _HALF_TURN if x < 0 else x, y) for x, y in way] for way in ways]
+    first: dict[_Point, int] = {}
+    ends = [(w, first.setdefault(p, w)) for w, way in enumerate(ways) for p in (way[0], way[-1])]
+    roots = _roots(len(ways), ends)
+    east: dict[int, int] = defaultdict(int)
+    for w, way in enumerate(ways):
+        east[roots[w]] = max(east[roots[w]], *(x for x, _ in way))
+    moved = {roots[w] for w, jump in enumerate(jumps) if jump}
+    return [
+        [
+            (x + 2 * _HALF_TURN if (x < 0 and root in moved) or east[root] <= 0 else x, y)
+            for x, y in way
+        ]
+        for way, root in zip(ways, roots, strict=True)
+    ]
 
 
 def _on_meridian(p: _Point, q: _Point) -> _Point:
