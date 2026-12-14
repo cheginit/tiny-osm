@@ -157,9 +157,17 @@ def _reference(relation: dict[str, Any]) -> Any:
     cover = shapely.union_all([_even_odd([outers[i] for i in group]) for group in groups])
     lines = shapely.union_all([LineString(r) for _, r in outer_pairs])
 
+    def corners(i: int) -> list[Point]:
+        """The vertices where inner ring *i* turns or meets another ring."""
+        ring = inners[i][1]
+        others = {p for r in [*outer_pairs, *inners] if r[1] is not ring for p in r[1]}
+        triples = zip([ring[-2], *ring[:-2]], ring[:-1], ring[1:], strict=True)
+        return [
+            Point(p) for a, p, b in triples if p in others or LineString([a, b]).disjoint(Point(p))
+        ]
+
     def held(group: list[int]) -> bool:
-        points = [Point(p) for i in group for p in inners[i][1]]
-        return all(cover.covers(p) or lines.intersects(p) for p in points)
+        return all(cover.covers(p) or lines.intersects(p) for i in group for p in corners(i))
 
     kept = [inners[i] for g in _blocks([r for _, r in inners]) if held(g) for i in g]
     fill = None
@@ -1109,3 +1117,26 @@ def test_open_outer_path_holds_no_inner(copies):
     stray = ("outer", [(-1, -2), (-1, 6), (5, 6), (5, -2)])
     inner = ("inner", _square(-1, 5))
     _one_output([[shell, *[stray] * copies, inner], [shell, inner]], 16)
+
+
+_DEEP_NOTCH = [(0, 0), (6, 0), (6, 6), (4, 6), (4, 2), (2, 2), (2, 6), (0, 6), (0, 0)]
+_ACROSS_NOTCH = [(1, 1), (5, 1), (5, 4), (1, 4), (1, 1)]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [],
+        [[(1, 4), (5, 4)]] * 2,
+        [[(1, 4), (3, 4), (5, 4)]] * 2,
+        [[(1, 4), (5, 4)], [(1, 4), (3, 4), (5, 4)]],
+    ],
+    ids=["alone", "short twice", "dense twice", "short and dense"],
+)
+def test_vertex_inside_a_straight_inner_edge_holds_nothing_back(extra):
+    """A vertex at (3, 4), inside a straight inner edge and outside the cover, drops no inner."""
+    members = [("outer", _DEEP_NOTCH), ("inner", _ACROSS_NOTCH), *[("inner", w) for w in extra]]
+    _one_output(list(_stitch_variants(members)), 20)
+    _one_output(
+        [[("outer", _DEEP_NOTCH), ("inner", [*_ACROSS_NOTCH[:3], (3, 4), *_ACROSS_NOTCH[3:]])]], 20
+    )
