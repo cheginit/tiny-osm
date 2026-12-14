@@ -14,6 +14,7 @@ from tiny_osm._geojson import (
     _node_to_feature,
     _relation_to_feature,
     _ring_area,
+    _signed_area,
     _way_to_feature,
     elements_to_features,
 )
@@ -471,6 +472,45 @@ class TestRelationToFeature:
             (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (4, 0), (4, 4), (0, 4)
         }  # fmt: skip
         assert _ring_area(ring) == 15
+
+    @pytest.mark.parametrize(
+        ("holes", "area"),
+        [
+            # Two holes sharing a whole edge.
+            ([[(1, 1), (2, 1), (2, 2), (1, 2)], [(2, 1), (3, 1), (3, 2), (2, 2)]], 2),
+            # A hole vertex lies inside the other hole's edge.
+            ([[(1, 1), (2, 1), (2, 2), (1, 2)], [(2, 1.5), (3, 1.5), (3, 3), (2, 3)]], 2.5),
+            # Three holes in a row.
+            (
+                [
+                    [(0.5, 1), (1.5, 1), (1.5, 2), (0.5, 2)],
+                    [(1.5, 1), (2.5, 1), (2.5, 2), (1.5, 2)],
+                    [(2.5, 1), (3.5, 1), (3.5, 2), (2.5, 2)],
+                ],
+                3,
+            ),
+        ],
+    )
+    def test_holes_sharing_an_edge_merge(self, holes, area):
+        outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
+        inners = [_member("inner", [*h, h[0]], ref=i + 1) for i, h in enumerate(holes)]
+        rel = {"type": "relation", "id": 14, "tags": {"type": "multipolygon"}}
+        feat = _relation_to_feature({**rel, "members": [outer, *inners]})
+        assert feat is not None
+        _, hole = feat["geometry"]["coordinates"]
+        assert _signed_area(hole) == -area
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_hole_beside_a_notch_joins_it_in_either_order(self, reverse):
+        on_shell = _member("inner", [(1, 0), (2, 0), (2, 1), (1, 1), (1, 0)], ref=1)
+        beside = _member("inner", [(1, 1), (2, 1), (2, 2), (1, 2), (1, 1)], ref=2)
+        outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
+        holes = [beside, on_shell] if reverse else [on_shell, beside]
+        rel = {"type": "relation", "id": 15, "tags": {"type": "multipolygon"}}
+        feat = _relation_to_feature({**rel, "members": [outer, *holes]})
+        assert feat is not None
+        (ring,) = feat["geometry"]["coordinates"]
+        assert _signed_area(ring) == 14
 
     def test_multipolygon_with_inner_hole(self):
         # Outer 20x20 square, inner 2x2 hole fully contained
