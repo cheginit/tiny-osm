@@ -306,6 +306,20 @@ class TestFetchOneQuery:
         assert posts == [_MIRROR]
         assert mock_sleep.call_count == 1  # the wait after round 1 only
 
+    def test_status_refusal_is_the_reported_failure(self):
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(403 if req.method == "GET" else 504)
+
+        client = httpx2.Client(transport=httpx2.MockTransport(handler))
+        with (
+            patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: client}),
+            patch("tiny_osm._transport.time.sleep"),
+            pytest.raises(httpx2.HTTPStatusError) as err,
+        ):
+            fetch_one_query("q", [_MIRROR])
+        assert err.value.response.status_code == 403
+        assert str(err.value.request.url).endswith("/status")
+
     def test_every_mirror_refusing_ends_without_a_round_wait(self):
         responses = {_MIRROR: httpx2.Response(403), _MIRROR_B: httpx2.Response(406)}
         with (
