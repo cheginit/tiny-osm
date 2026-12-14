@@ -28,7 +28,7 @@ Geometry rules
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from functools import cmp_to_key
 from itertools import pairwise, takewhile
 from typing import TYPE_CHECKING, Any, TypeGuard
@@ -577,6 +577,8 @@ class _Contacts:
         if shared and a != b:
             self.on[a, b].update(shared)
             self.on[b, a].update(shared)
+            for p in shared:
+                self.meets[p].update((a, b))
             link = True
         elif not (shared or link or self.snap) and (point := _crossing(p1, p2, q1, q2)):
             # A crossing on the grid lies on both edges; one off it needs snap rounding.
@@ -628,6 +630,8 @@ class _Contacts:
         self.splits: dict[_Edge, list[tuple[_Point, int]]] = defaultdict(list)
         # Ring pairs (a <= b) that touch or cross; (a, a) when a ring touches itself.
         self.links: set[tuple[int, int]] = set()
+        # The rings through each vertex that two rings share.
+        self.meets: dict[_Point, set[int]] = defaultdict(set)
         # Under (a, b), the vertices of ring a on ring b's edges.
         self.on: dict[tuple[int, int], set[_Point]] = defaultdict(set)
         # The edges that properly cross, their rounded crossing, and whether it is exact.
@@ -651,9 +655,79 @@ class _Contacts:
             self._walk(owners[u], owners[v], chains)
 
 
-# A face's state: 0 when an odd number of rings surround it, and r + 1 for each outer ring
-# r that does.  A set stays as small as the nesting, however many outer rings there are.
+# A face's state: 0 when an odd number of rings surround it, and k + 1 for each block k of
+# outer rings (see `_blocks`) an odd number of whose rings do.  A set stays as small as the
+# nesting, however many outer rings there are.
 _State = frozenset[int]
+
+
+def _roots(n: int, pairs: Iterable[Sequence[int]]) -> list[int]:
+    """The component of each of *n* items, named by one of them, once *pairs* join them."""
+    parent = list(range(n))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = i = parent[parent[i]]
+        return i
+
+    for a, *rest in pairs:
+        for b in rest:
+            parent[root(a)] = root(b)
+    return [root(i) for i in range(n)]
+
+
+def _cycles_from(
+    graph: list[list[int]], start: int, order: list[int], low: list[int]
+) -> list[list[int]]:
+    """The biconnected components with a cycle that a depth-first search from *start* finds."""
+    order[start] = low[start] = count = 0
+    path, stack = [start], [(start, iter(graph[start]))]
+    found: list[list[int]] = []
+    while stack:
+        u, around = stack[-1]
+        for w in around:
+            if order[w] < 0:
+                count += 1
+                order[w] = low[w] = count
+                path.append(w)
+                stack.append((w, iter(graph[w])))
+                break
+            low[u] = min(low[u], order[w])
+        else:
+            stack.pop()
+            if not stack:
+                break
+            parent = stack[-1][0]
+            low[parent] = min(low[parent], low[u])
+            if low[u] >= order[parent]:
+                # The component hangs from the parent; one edge alone holds no cycle.
+                component = [parent]
+                while component[-1] != u:
+                    component.append(path.pop())
+                if len(component) > 2:
+                    found.append(component)
+    return found
+
+
+def _blocks(n: int, shared: list[list[int]]) -> list[int]:
+    """The block of each of *n* rings, given the rings through each vertex that some share.
+
+    Rings lie in one block when a cycle of their edges runs through both, so rings that
+    touch at one vertex stay apart.  No stitching of their ways changes the blocks.  Two
+    rings share a block when one biconnected component of the graph of rings and shared
+    vertices holds both, found by Tarjan's lowpoints.
+    """
+    graph: list[list[int]] = [[] for _ in range(n)]
+    graph += [list(rs) for rs in shared]
+    for k, rs in enumerate(shared, n):
+        for r in rs:
+            graph[r].append(k)
+    order, low = [-1] * len(graph), [0] * len(graph)
+    joined: list[list[int]] = []
+    for start in range(n):
+        if order[start] < 0:
+            joined += [[v for v in c if v < n] for c in _cycles_from(graph, start, order, low)]
+    return _roots(n, joined)
 
 
 def _filled(state: _State) -> bool:
@@ -806,24 +880,33 @@ def _with_holes(
 class _EvenOdd:
     """The even-odd fill of a relation's outer rings and the inner rings they hold.
 
-    An inner ring is held by an outer ring that none of its vertices lies strictly outside;
-    the others are dropped.  The fill is clipped to the outer rings.
+    The outer rings cover the points inside an odd number of the rings of one block of
+    outer rings.  The inner rings of a block are held together when each of their vertices
+    lies on an outer ring or in the outer cover, and dropped together otherwise.  The fill
+    is clipped to the outer cover.  Neither choice depends on how the ways stitch, since
+    every ring of every stitching lies in one block (see `_blocks`).
     """
 
-    def _held(self, i: int) -> bool:
-        x0, x1, y0, y1 = self.boxes[i]
-        for o in self.partners[i]:
-            ox0, ox1, oy0, oy1 = self.boxes[o]
-            if o >= self.outers or not (ox0 <= x0 and x1 <= ox1 and oy0 <= y0 and y1 <= oy1):
-                continue
-            ring, chains = self.rings[i], self.chains[o]
-            if (o, i) not in self.contacts.links:
-                if chains.contains(ring[0]):
+    def _covered(self, point: _Point, outers: list[int]) -> bool:
+        """Whether *point*, off the outer rings, lies in the cover of the *outers*."""
+        state: _State = frozenset()
+        for o in outers:
+            x0, x1, y0, y1 = self.boxes[o]
+            inside = x0 <= point[0] <= x1 and y0 <= point[1] <= y1
+            if inside and self.chains[o].contains(point):
+                if self.alone[o]:
                     return True
-            elif all(p in self.contacts.on[i, o] or chains.contains(p) for p in ring):
-                return True
-        logger.debug(f"relation {self.relation_id}: inner ring lies in no outer ring")
-        return False
+                state ^= self.flip[o]
+        return any(state)
+
+    def _inside_outers(self, i: int) -> bool:
+        """Whether no vertex of inner ring *i* lies outside the outer cover."""
+        outers = [o for o in self.partners[i] if o < self.outers]
+        links = self.contacts.links
+        if not any((o, i) in links for o in outers):
+            return self._covered(self.rings[i][0], outers)
+        on = {p for o in outers for p in self.contacts.on.get((i, o), ())}
+        return all(p in on or self._covered(p, outers) for p in self.rings[i])
 
     def __init__(self, outers: list[_Ring], inners: list[_Ring], relation_id: int) -> None:
         self.relation_id = relation_id
@@ -836,16 +919,28 @@ class _EvenOdd:
         for i, j in _touching_boxes(self.boxes) if len(rings) > 1 else []:
             self.partners[i].append(j)
             self.partners[j].append(i)
-        self.kept = [i < len(outers) or self._held(i) for i in range(len(rings))]
-        kept = self.kept
+        # The blocks of the outer rings and of the inner rings.
+        n = self.outers
+        shared: list[list[int]] = []
+        for m in self.contacts.meets.values():
+            shared += [[r for r in m if r < n], [r for r in m if r >= n]]
+        roots = _blocks(len(rings), [rs for rs in shared if len(rs) > 1])
+        sizes = Counter(roots)
+        self.alone = [sizes[roots[o]] == 1 for o in range(n)]
+        # The flip in state on crossing each ring.
+        inner = frozenset({0})
+        self.flip = [frozenset({0, roots[r] + 1}) if r < n else inner for r in range(len(rings))]
+        held: dict[int, bool] = {}
+        for i in range(n, len(rings)):
+            held[roots[i]] = held.get(roots[i], True) and self._inside_outers(i)
+        self.kept = kept = [i < n or held[roots[i]] for i in range(len(rings))]
+        if not all(kept):
+            logger.debug(f"relation {relation_id}: dropped inner rings outside the outer rings")
         crossings = [c for c in self.contacts.crossings if kept[c[0][0]] and kept[c[1][0]]]
         # Rounding a crossing off the grid moves it, so the kept rings are snap rounded.
         if not all(exact for *_, exact in crossings):
             members = [r for r in range(len(rings)) if kept[r]]
             self.contacts = _Contacts(self.chains, members, crossings)
-        # The flip in state on crossing each ring.
-        inner = frozenset({0})
-        self.flip = [frozenset({0, r + 1}) if r < self.outers else inner for r in range(len(rings))]
 
     def _outside(self, point: _Point, members: set[int]) -> _State:
         """The state at *point*, off every ring in *members*, from the other kept rings."""
@@ -859,23 +954,13 @@ class _EvenOdd:
 
     def _groups(self) -> tuple[list[list[int]], set[int]]:
         """Kept rings grouped by the links between them, and the rings with any link."""
-        parent = list(range(len(self.rings)))
-
-        def root(i: int) -> int:
-            while parent[i] != i:
-                parent[i] = i = parent[parent[i]]
-            return i
-
-        linked: set[int] = set()
-        for a, b in self.contacts.links:
-            if self.kept[a] and self.kept[b]:
-                linked.update((a, b))
-                parent[root(a)] = root(b)
+        kept = self.kept
+        pairs = [(a, b) for a, b in self.contacts.links if kept[a] and kept[b]]
         groups: dict[int, list[int]] = defaultdict(list)
-        for i in range(len(self.rings)):
-            if self.kept[i]:
-                groups[root(i)].append(i)
-        return list(groups.values()), linked
+        for i, root in enumerate(_roots(len(self.rings), pairs)):
+            if kept[i]:
+                groups[root].append(i)
+        return list(groups.values()), {r for pair in pairs for r in pair}
 
     def polygons(self) -> list[list[_Ring]]:
         """Polygons, shell first, of the fill."""

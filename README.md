@@ -116,10 +116,11 @@ other points of interest are mapped.
 - Assembles multipolygon and boundary relations: stitches rings from their member ways
     and fills them by the even-odd rule, so shared edges cancel, holes that share edges
     merge, a hole that touches its shell at points splits it, and an outer ring inside
-    another becomes a hole. An inner ring that lies in no outer ring is dropped. Every
-    geometric test is exact integer arithmetic on OSM's 1e-7 degree grid, and edges that
-    cross, which only invalid data has, are snap rounded to that grid, so the output
-    stays valid.
+    another becomes a hole. Inner rings that a cycle of their edges joins are dropped
+    together when one of their vertices lies outside the outer rings. Every geometric
+    test is exact integer arithmetic on OSM's 1e-7 degree grid, and edges that cross,
+    which only invalid data has, are snap rounded to that grid, so the output stays
+    valid.
 - Winds rings as RFC 7946 asks (shells counterclockwise, holes clockwise) and applies
     the OSM polygon-features rules (area=yes/no, coastline exceptions, etc.) to closed
     ways.
