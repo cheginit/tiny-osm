@@ -1107,6 +1107,45 @@ def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_
     return pts
 
 
+def _over(edge: _Segment, rings: list[_Ring], shells: int, around: list[int | None]) -> int | None:
+    """The smallest shell around the face right above *edge* (see `_enclosing`)."""
+    a, _, r, k = edge
+    return r if r < shells and rings[r][k] == a else around[r]
+
+
+def _enclosing(rings: list[_Ring], shells: int) -> list[int | None] | None:
+    """The smallest of the first *shells* rings around each ring; None when two edges cross.
+
+    The shells run counterclockwise and the rest, the holes, clockwise, and the rings meet
+    only at shared vertices.  At a ring's lowest vertex, the face right below its lowest
+    edge there is the face right above the edge before it on the sweep line.  That face
+    lies in the edge's ring when the ring is a shell whose inside is above the edge, and
+    else in the smallest shell around that ring, which the sweep has already found.
+    """
+    sweep = _Sweep()
+    for r, ring in enumerate(rings):
+        for k, (p, q) in enumerate(pairwise(ring)):
+            if p[0] != q[0]:
+                sweep.add(p, q, r, k)
+    lows = [min(ring) for ring in rings]
+    firsts: dict[int, set[_Point]] = defaultdict(set)
+    for p in lows:
+        firsts[p[0]].add(p)
+    around: list[int | None] = [None] * len(rings)
+    found = [False] * len(rings)
+    for x in sorted({p[0] for ring in rings for p in ring}):
+        if not sweep.advance(x):
+            return None
+        for v in sorted(firsts.get(x, ())):
+            prev, through = sweep.around(v)
+            for edge in through:
+                if lows[r := edge[2]] == v and not found[r]:
+                    found[r] = True
+                    around[r] = None if prev is None else _over(prev, rings, shells, around)
+                prev = edge
+    return around
+
+
 def _with_holes(
     shells: list[tuple[_Ring, _Chains | None]], holes: list[_Ring], relation_id: int
 ) -> list[list[_Ring]]:
@@ -1124,7 +1163,13 @@ def _with_holes(
     owner: list[int | None] = [None] * len(holes)
     areas: dict[int, int] = {}
     chains: dict[int, _Chains] = {}
-    for i, j in (_touching_boxes(boxes) or []) if holes else []:
+    pairs = _touching_boxes(boxes, bounded=True) if holes else []
+    if pairs is None:
+        # Boxes that overlap heavily would take a quadratic number of containment tests.
+        rings = [shell for shell, _ in shells]
+        if (around := _enclosing([*rings, *holes], len(rings))) is not None:
+            owner, pairs = around[len(rings) :], []
+    for i, j in (_touching_boxes(boxes) if pairs is None else pairs) or []:
         s, h = min(i, j), max(i, j) - len(shells)
         if s >= len(shells) or h < 0:
             continue
