@@ -12,6 +12,7 @@ import httpx2
 import pytest
 
 import tiny_osm
+from tiny_osm._geojson import elements_to_features
 from tiny_osm._transport import resolve_servers
 
 _MIRROR = "https://overpass-api.de/api/interpreter"
@@ -278,6 +279,44 @@ class TestFetchAcrossTiles:
             ),
         ):
             tiny_osm.fetch(*self._BBOX, '["highway"]', servers=[_MIRROR])
+
+
+class TestInvalidCoordinates:
+    def _fetch(self, elements: list[dict[str, object]]) -> dict[str, object]:
+        client = httpx2.Client(
+            transport=httpx2.MockTransport(
+                lambda _req: httpx2.Response(200, json={"elements": elements})
+            )
+        )
+        with patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: client}):
+            return tiny_osm.fetch(
+                -97.01, 30.99, -96.99, 31.01, '["a"]', servers=[_MIRROR], include_nodes=True
+            )
+
+    @pytest.mark.parametrize("lat", [float("nan"), float("inf"), 95.0, 1e308])
+    def test_way_or_node_outside_wgs84_is_dropped(self, lat):
+        good = {"lat": 31.0, "lon": -97.0}
+        way = {"type": "way", "id": 1, "tags": {}, "geometry": [good, {"lat": lat, "lon": -97.0}]}
+        node = {"type": "node", "id": 2, "lat": lat, "lon": -97.0, "tags": {"a": "b"}}
+        # NaN and infinity reach the converter only from a cache file, never over the wire.
+        assert elements_to_features([{"elements": [way, node]}])["features"] == []
+
+    def test_relation_copy_with_bad_member_yields_to_a_complete_copy(self):
+        pts = [(-97.0, 30.9), (-96.9, 30.9), (-96.9, 31.0), (-97.0, 31.0), (-97.0, 30.9)]
+        ring = [{"lon": x, "lat": y} for x, y in pts]
+        bad = [{"lon": -97.0, "lat": -1e308}, *ring[1:-1], {"lon": -97.0, "lat": -1e308}]
+
+        def relation(geometry: list[dict[str, float]]) -> dict[str, object]:
+            outer = {"type": "way", "ref": 1, "role": "outer", "geometry": geometry}
+            return {
+                "type": "relation",
+                "id": 3,
+                "tags": {"type": "multipolygon"},
+                "members": [outer],
+            }
+
+        (feature,) = self._fetch([relation(bad), relation(ring)])["features"]
+        assert feature["geometry"]["type"] == "Polygon"
 
 
 @pytest.mark.parametrize("status", [400, 504])

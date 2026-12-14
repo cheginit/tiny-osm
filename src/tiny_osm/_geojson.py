@@ -30,7 +30,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from itertools import pairwise, takewhile
 from math import atan2, floor, isqrt
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -106,6 +106,11 @@ def _is_area(tags: dict[str, str]) -> bool:
     return False
 
 
+def _is_point(p: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
+    """Return ``True`` for a node location inside WGS84's range; NaN fails both tests."""
+    return p is not None and -180 <= p["lon"] <= 180 and -90 <= p["lat"] <= 90
+
+
 # ---------------------------------------------------------------------------
 # Coordinate helpers
 # ---------------------------------------------------------------------------
@@ -115,11 +120,12 @@ def _coords_from_geometry(geom: list[dict[str, float] | None]) -> list[list[floa
     """Convert Overpass ``[{lat, lon}, ...]`` to GeoJSON ``[[lon, lat], ...]``.
 
     Overpass sends ``null`` for a node it does not hold; such a geometry is incomplete,
-    so it converts to no coordinates and its element or member is dropped.
+    so it converts to no coordinates and its element or member is dropped. So does one
+    with a coordinate outside WGS84's range, NaN included.
     """
-    coords = [[p["lon"], p["lat"]] for p in geom if p is not None]
+    coords = [[p["lon"], p["lat"]] for p in geom if _is_point(p)]
     if len(coords) < len(geom):
-        logger.debug("dropping a geometry with missing nodes")
+        logger.debug("dropping a geometry with missing or invalid nodes")
         return []
     return coords
 
@@ -160,6 +166,8 @@ def _node_to_feature(node: dict[str, Any]) -> dict[str, Any] | None:
     tags = node.get("tags")
     if not tags:
         return None  # orphan member node - drop
+    if not _is_point(node):
+        return None
     return _make_feature(
         "node",
         node["id"],
@@ -814,7 +822,7 @@ def _incomplete_ways(element: dict[str, Any]) -> int:
             for m in element.get("members", [])
             if m.get("type") == "way" and (m.get("role") or "outer") in ("outer", "inner")
         ]
-    return sum(not geom or None in geom for geom in geometries)
+    return sum(not geom or not all(map(_is_point, geom)) for geom in geometries)
 
 
 def _element_to_feature(
