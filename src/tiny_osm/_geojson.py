@@ -1289,6 +1289,27 @@ class _EvenOdd:
 _AREA_RELATIONS = frozenset({"multipolygon", "boundary"})
 
 
+def _without_pairs(ways: list[_Ring]) -> list[_Ring]:
+    """*ways* with each pair of identical ways, in either direction, removed.
+
+    A pair adds nothing to the even-odd fill, and left in, how it stitches with other
+    ways could change which rings exist.
+    """
+    count: dict[tuple[tuple[int, int], ...], int] = defaultdict(int)
+    keys = []
+    for way in ways:
+        key = min(tuple(way), tuple(reversed(way)))
+        keys.append(key)
+        count[key] += 1
+    kept: set[tuple[tuple[int, int], ...]] = set()
+    out = []
+    for way, key in zip(ways, keys, strict=True):
+        if count[key] % 2 and key not in kept:
+            kept.add(key)
+            out.append(way)
+    return out
+
+
 def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
     """The outer and inner grid rings of an area relation's members; none for other relations."""
     if (relation.get("tags") or {}).get("type") not in _AREA_RELATIONS:
@@ -1311,7 +1332,10 @@ def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    return _assemble_rings(ways["outer"]), _assemble_rings(ways["inner"])
+    return (
+        _assemble_rings(_without_pairs(ways["outer"])),
+        _assemble_rings(_without_pairs(ways["inner"])),
+    )
 
 
 def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
