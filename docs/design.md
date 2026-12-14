@@ -133,13 +133,17 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     member order picks which; a member way given twice cancels before stitching. Rings
     whose boxes overlap heavily are swept for contacts, testing only neighboring edges for
     crossings. The sweep line keeps its edges in sorted blocks of at most 512, and each
-    edge carries the fill state of the face above it, so a point reads its state from
-    the edge right below it. For n edges, k vertices lying on other edges, and m points,
-    the sweep makes O((n + k + m) log n) comparisons. An insert or delete shifts at most
-    512 entries in one block, plus two blocks and the list of at most n / 128 blocks
-    when a block splits or merges. Holes go to the smallest shell around them by
-    comparing boxes, so many shells whose boxes overlap, each holding a hole, take
-    quadratic time. When two edges cross, every pair of overlapping boxes is compared.
+    edge on it carries the fill state of the face above it until it leaves the line, so
+    a point reads its state from the edge right below it. For n edges, k vertices lying
+    on other edges, and m points, the sweep makes O((n + k + m) log n) comparisons. An
+    insert or delete shifts at most 512 entries in one block, plus two blocks and the
+    list of at most n / 128 blocks when a block splits or merges. Holes go to the
+    smallest shell around them by comparing boxes. When those boxes overlap heavily, a
+    sweep over the output rings takes, at each ring's lowest vertex, the edge right
+    below its lowest edge there: the face above that edge lies in the edge's ring when
+    that ring is a shell with its inside above, and else in the shell around that ring,
+    in O(n log n) comparisons. When two edges cross, every pair of overlapping boxes is
+    compared.
 
 ### D-04: Tiles of at most 2,500 km²
 
