@@ -840,3 +840,20 @@ def test_large_relation_assembles_in_linear_time():
     assert time.perf_counter() - start < 1.0
     assert feature is not None
     assert len(feature["geometry"]["coordinates"]) == 2
+
+
+def test_hole_on_a_dense_horizontal_shell_edge_cuts_in_linear_time():
+    """A notch along a horizontal shell edge of 8,000 vertices stays fast."""
+    import time
+
+    bottom = [(i / 8000, 0.0) for i in range(8001)]
+    on_edge = bottom[2000:6001]
+    hole = [*on_edge, (0.75, 0.5), (0.25, 0.5), on_edge[0]]
+    members = [_member("outer", [*bottom, (1, 1), (0, 1), (0, 0)]), _member("inner", hole, ref=1)]
+    start = time.perf_counter()
+    feature = _relation_to_feature(
+        {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
+    )
+    assert time.perf_counter() - start < 1.0
+    assert feature is not None
+    assert len(feature["geometry"]["coordinates"]) == 1
