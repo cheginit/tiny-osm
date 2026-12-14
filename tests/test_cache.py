@@ -76,6 +76,7 @@ def test_cache_key_includes_the_servers_but_not_their_order(tmp_path):
         ("https://osm.example/%61pi/interpreter", "https://osm.example/api/interpreter"),
         ("https://osm.example/a%2fb/interpreter", "https://osm.example/a%2Fb/interpreter"),
         ("https://osm.example/api/interpreter?r=%65u", "https://osm.example/api/interpreter?r=eu"),
+        ("https://u:p%2f@osm.example/api", "https://u:p%2F@osm.example/api"),
     ],
 )
 def test_spellings_of_one_server_share_a_cache_entry(spelling, same_as):
@@ -89,6 +90,8 @@ def test_spellings_of_one_server_share_a_cache_entry(spelling, same_as):
         ("https://osm.example/eu/%2e%2E/api", "https://osm.example/api"),
         ("https://eu@osm.example/api", "https://world@osm.example/api"),
         ("https://user:secret@osm.example/api", "https://user@osm.example/api"),
+        ("https://u:pw:@osm.example/api", "https://u:pw@osm.example/api"),
+        ("https://osm.example/api?r=%2%45", "https://osm.example/api?r=%2E"),
     ],
 )
 def test_distinct_servers_keep_distinct_cache_entries(server, other):
