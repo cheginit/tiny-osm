@@ -392,6 +392,7 @@ class TestFetchOneQuery:
                 {"error": "Your queries are permanently banned from overpass-api.de."},
                 "permanently banned",
             ),
+            ({"error": "  "}, "an error with no message"),
         ],
     )
     def test_json_error_falls_over_to_next_mirror(self, body, logged):
