@@ -53,6 +53,7 @@ def fetch(
     *,
     servers: Sequence[str] | None = None,
     include_nodes: bool = False,
+    include_node_ids: bool = False,
     date: str | dt.date | None = None,
     cache_dir: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
@@ -85,6 +86,11 @@ def fetch(
         Defaults to ``False``: ways and relations only, so the presets return no
         crossings, signals, or other features mapped as a single node.  Shops and
         restaurants are mostly mapped that way and need ``True``.
+    include_node_ids : bool, optional
+        Add ``osm_nodes``, the way's OSM node ids in order, to the properties of
+        every feature built from a way.  Ways that share a node id meet there, so
+        a street or waterway network can be built from them without matching
+        coordinates.  Defaults to ``False``.
     date : str, datetime.date, or datetime.datetime, optional
         Fetch OSM as it stood at this time, for a result that does not change
         between runs.  A string is ISO 8601 (``"2024-01-01"`` or
@@ -147,7 +153,7 @@ def fetch(
         for f in filters
     ]
 
-    merger = FeatureMerger()
+    merger = FeatureMerger(node_ids=include_node_ids)
     for query in queries:
         cache_key = _cache.key(servers, query)
         data = None if cache is None else _cache.load(cache, cache_key)

@@ -252,6 +252,21 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 - **Limits:** An undated entry keeps the OSM state of the day it was fetched until the
     caller deletes it.
 
+### D-17: Way node ids on request
+
+- **Status:** accepted, 2026-12-13.
+- **Decision:** `fetch(..., include_node_ids=True)` adds `osm_nodes`, the way's node ids
+    in order, to the properties of each feature built from a way. Relation features get
+    none. The default, `False`, leaves properties as before.
+- **Why:** Ways that meet share a node id, so a caller building a street or waterway
+    network can join them by id without snapping coordinates. `out geom` already sends
+    each way's `nodes` beside its `geometry` (probed on overpass-api.de, 2026-12-13), so
+    the query and the cache (D-16) do not change.
+- **Rejected:** adding `osm_nodes` always, which grows every feature by one integer per
+    vertex for callers that never read it, the same reason D-14 keeps nodes opt in.
+- **Limits:** A way's node list follows its geometry, so the first id repeats at the end
+    of a closed way.
+
 ## Lessons
 
 ### L-01: An HTML error page aborted every fetch
