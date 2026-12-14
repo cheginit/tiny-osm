@@ -73,15 +73,35 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 ### D-03: GeoJSON out, no geometry library
 
-- **Status:** accepted.
+- **Status:** accepted; relations filled by the even-odd rule since 2026-12-14.
 - **Decision:** `fetch()` returns a GeoJSON `FeatureCollection` dict built from the
-    Overpass `out geom` answer: rings are stitched, holes assigned, rings wound per RFC
-    7946 (shells counterclockwise, holes clockwise), and the OSM polygon-features rules
+    Overpass `out geom` answer: rings are stitched from member ways, wound per RFC 7946
+    (shells counterclockwise, holes clockwise), and the OSM polygon-features rules
     decide which closed ways are areas. Each feature carries `osm_type` and `osm_id` in
     its properties next to the OSM tags.
+- **Relations:** a multipolygon or boundary relation covers the points that an odd
+    number of its rings surround, outer and inner alike, provided one of those rings is
+    an outer ring. An inner ring counts only when an outer ring holds it: none of its
+    vertices lies strictly outside that ring, and a vertex within a few ulps of the
+    ring's edge counts as on it. Other inner rings are dropped. So shared shell and hole
+    edges cancel, holes that share edges merge, a gap that holes enclose becomes an
+    island, a hole inside a hole is an island, duplicate rings cancel, holes that fill a
+    shell remove it, and a hole that touches its shell at points splits the shell. An
+    outer ring inside another outer ring becomes a hole in it, as GDAL and osmium read
+    it. The output is OGC-valid: rings that meet at a point stay separate rings, and no
+    ring touches itself.
 - **Why:** Shapely, GEOS, and pandas would undo the small install of D-01, and
-    `geopandas.GeoDataFrame.from_features` reads the dict directly.
-- **Rejected:** returning a GeoDataFrame or Shapely geometries.
+    `geopandas.GeoDataFrame.from_features` reads the dict directly. Placing each hole in
+    a shell and then cutting, merging, and splitting rings case by case kept emitting
+    invalid polygons or wrong areas on new inputs. The even-odd fill depends only on how
+    many times each edge occurs, so member order and how the ways group into rings do
+    not change it. `tests/test_even_odd.py` checks it against a shapely reference.
+- **Rejected:** returning a GeoDataFrame or Shapely geometries. Shapely as a runtime
+    dependency for assembly: its 2.2 MB wheel pulls in numpy's 15 MB, against D-01.
+- **Limits:** edges that cross, which only invalid input has, split at a point computed
+    for each pair of edges; no test covers three edges crossing at one point. An inner
+    ring held by an outer ring that it pokes out of keeps only its part inside the outer
+    rings.
 
 ### D-04: Tiles of at most 2,500 km²
 
@@ -166,6 +186,9 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     orjson's Python 3.15 Linux wheel; with orjson gone, the lock at glibc 2.28 pins no
     sdist. Below those floors pixi builds the sdist, which needs a toolchain the user
     may lack.
+- **Test-only packages:** shapely, in the `test` group, is the reference that
+    `tests/test_even_odd.py` checks relation assembly against. Nothing in `src/` imports
+    it (D-03).
 - **Limits:** The environments do not install on Intel Macs.
 
 ### D-11: One module owns HTTP

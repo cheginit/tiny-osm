@@ -113,11 +113,10 @@ other points of interest are mapped.
     s, and after three failed rounds it raises `tiny_osm.OverpassError`, whose message
     ends with the last failure. A query a mirror rejects as malformed (HTTP 400) raises
     at once.
-- Assembles multipolygon and boundary relations: stitches rings from their member ways,
-    splits a ring that passes through a vertex twice, puts each hole in the innermost
-    shell around it, merges holes that share an edge, cuts a hole that shares an edge
-    with its shell into the shell, and splits a shell where a hole meets it at two or
-    more points.
+- Assembles multipolygon and boundary relations: stitches rings from their member ways
+    and fills them by the even-odd rule, so shared edges cancel, holes that share edges
+    merge, a hole that touches its shell at points splits it, and an outer ring inside
+    another becomes a hole. An inner ring that lies in no outer ring is dropped.
 - Winds rings as RFC 7946 asks (shells counterclockwise, holes clockwise) and applies
     the OSM polygon-features rules (area=yes/no, coastline exceptions, etc.) to closed
     ways.

@@ -39,7 +39,7 @@ One-line summaries of the decisions any code change can break. The IDs point int
     `ValueError`, before any request (D-12, D-15).
 - The API is blocking, and requests go out one at a time (D-02).
 - `fetch()` returns a GeoJSON `FeatureCollection` dict, with no geometry library on the
-    import path (D-03).
+    import path; shapely is a test-only reference (D-03, D-10).
 - A bounding box over 2,500 km² splits into tiles, and features merge and deduplicate by
     `(type, id)` (D-04).
 - The mirror list comes from `servers=`, then `TINY_OSM_SERVERS`, then the defaults
