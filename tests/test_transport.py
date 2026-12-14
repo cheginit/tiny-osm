@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import time
+import types
 from unittest.mock import MagicMock, patch
 
 import httpx2
@@ -34,6 +36,30 @@ def test_empty_path_is_the_root_path():
     assert resolve_servers(["https://osm.example", "https://osm.example/"]) == [
         "https://osm.example/"
     ]
+
+
+def test_failover_success_leaves_no_frame_behind():
+    # A frame kept alive by a traceback cycle would hold every answer it read.
+    backup = "https://backup.example/api/interpreter"
+    clients = {
+        _MIRROR: httpx2.Client(transport=httpx2.MockTransport(lambda _r: httpx2.Response(504))),
+        backup: httpx2.Client(
+            transport=httpx2.MockTransport(lambda _r: httpx2.Response(200, json={"elements": []}))
+        ),
+    }
+    gc.collect()
+    gc.disable()
+    try:
+        with patch.dict("tiny_osm._transport._CLIENTS", clients):
+            assert fetch_one_query("q", [_MIRROR, backup]) == {"elements": []}
+        frames = [
+            o
+            for o in gc.get_objects()
+            if isinstance(o, types.FrameType) and o.f_code is fetch_one_query.__code__
+        ]
+    finally:
+        gc.enable()
+    assert frames == []
 
 
 @pytest.mark.parametrize("port", [0, 65536])
