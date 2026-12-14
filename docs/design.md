@@ -131,14 +131,15 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     by more than 180 degrees crosses the antimeridian, and its feature is cut there into
     a MultiLineString or MultiPolygon whose parts each lie on one side of it, per RFC
     7946 section 3.1.9. A line ends at +/-180 at the crossing, with its latitude rounded
-    to 7 decimals. For an area, member ways that share an end form a group; a group with
-    a jump moves its longitudes below 0 by 360 degrees east, a group with none moves
-    whole when it lies at or west of 0, and other groups stay put. The fill is assembled
-    as above, each of its rings is clipped to each side of 180 degrees (Sutherland and
-    Hodgman 1974), and the clipped rings, the east ones moved back, are filled again as
-    outer rings, which cancels the edges the clips lay along the meridian twice. A
-    feature with no such jump keeps its geometry, so features that OSM splits at the
-    meridian, with nodes on +/-180, stay as they are.
+    half up to the grid on the edge's west-to-east order, so a line and an area cut an
+    edge at one point whichever way it runs. For an area, member ways that share an end
+    form a group; a group with a jump moves its longitudes below 0 by 360 degrees east,
+    a group with none moves whole when it lies at or west of 0, and other groups stay
+    put. The fill is assembled as above, each of its rings is clipped to each side of
+    180 degrees (Sutherland and Hodgman 1974), and the clipped rings, the east ones
+    moved back, are filled again as outer rings, which cancels the edges the clips lay
+    along the meridian twice. A feature with no such jump keeps its geometry, so
+    features that OSM splits at the meridian, with nodes on +/-180, stay as they are.
 - **Why:** Shapely, GEOS, and pandas would undo the small install of D-01, and
     `geopandas.GeoDataFrame.from_features` reads the dict directly. Placing each hole in
     a shell and then cutting, merging, and splitting rings case by case kept emitting

@@ -223,25 +223,6 @@ def _jumps(points: Sequence[Sequence[float]], half_turn: float) -> bool:
     return high - low > half_turn and any(abs(q[0] - p[0]) > half_turn for p, q in pairwise(points))
 
 
-def _cut_line(coords: list[list[float]]) -> list[list[list[float]]]:
-    """*coords* cut at the antimeridian where longitudes jump, per RFC 7946 section 3.1.9.
-
-    Both parts end at the crossing, with its latitude rounded to the OSM grid.
-    """
-    parts = [[coords[0]]]
-    for (x0, y0), (x1, y1) in pairwise(coords):
-        if abs(x1 - x0) > 180:
-            side = 180.0 if x0 > 0 else -180.0
-            near = x1 + 2 * side  # x1 on the side of x0
-            y = round(y0 + (y1 - y0) * ((side - x0) / (near - x0) if near != x0 else 1), 7)
-            if parts[-1][-1] != [side, y]:
-                parts[-1].append([side, y])
-            parts.append([[-side, y]])
-        if parts[-1][-1] != [x1, y1]:
-            parts[-1].append([x1, y1])
-    return [part for part in parts if len(part) > 1]
-
-
 # ---------------------------------------------------------------------------
 # Multipolygon ring assembly
 # ---------------------------------------------------------------------------
@@ -250,7 +231,6 @@ def _cut_line(coords: list[list[float]]) -> list[list[list[float]]]:
 # predicate is exact.
 _Point = tuple[int, int]
 _Ring = list[_Point]
-_Box = tuple[int, int, int, int]
 
 
 def _grid_way(coords: list[list[float]]) -> _Ring:
@@ -260,6 +240,43 @@ def _grid_way(coords: list[list[float]]) -> _Ring:
     snapping makes split off as degenerate loops in `_split_at_repeats`.
     """
     return [(round(x * 1e7), round(y * 1e7)) for x, y in coords]
+
+
+# 180 degrees of longitude in grid units.
+_HALF_TURN = 1_800_000_000
+
+
+def _on_meridian(p: _Point, q: _Point) -> _Point:
+    """Where edge *p*-*q* crosses x = 180 degrees, rounded half up to the grid."""
+    (x0, y0), (x1, y1) = sorted((p, q))
+    num, den = (y1 - y0) * (_HALF_TURN - x0), x1 - x0
+    return _HALF_TURN, y0 + (2 * num + den) // (2 * den)
+
+
+def _cut_line(coords: list[list[float]]) -> list[list[list[float]]]:
+    """*coords* cut at the antimeridian where longitudes jump, per RFC 7946 section 3.1.9.
+
+    Both parts end at the crossing, with its latitude rounded to the OSM grid as an area's
+    cut rounds it (see `_on_meridian`), whichever way the line runs.
+    """
+    parts = [[coords[0]]]
+    for (x0, y0), (x1, y1) in pairwise(coords):
+        if abs(x1 - x0) > 180:
+            side = 180.0 if x0 > 0 else -180.0
+            a, b = (
+                (x + 2 * _HALF_TURN if x < 0 else x, y) for x, y in _grid_way([[x0, y0], [x1, y1]])
+            )
+            # Ends both on the meridian join along it.
+            y = (_on_meridian(a, b)[1] if a[0] != b[0] else b[1]) / 1e7
+            if parts[-1][-1] != [side, y]:
+                parts[-1].append([side, y])
+            parts.append([[-side, y]])
+        if parts[-1][-1] != [x1, y1]:
+            parts[-1].append([x1, y1])
+    return [part for part in parts if len(part) > 1]
+
+
+_Box = tuple[int, int, int, int]
 
 
 def _split_at_repeats(ring: _Ring) -> list[_Ring]:
@@ -1693,10 +1710,6 @@ def _polygon_geometry(polygons: list[list[_Ring]]) -> dict[str, Any] | None:
     return {"type": "MultiPolygon", "coordinates": coordinates}
 
 
-# 180 degrees of longitude in grid units.
-_HALF_TURN = 1_800_000_000
-
-
 def _east_of_180(ways: list[_Ring]) -> list[_Ring]:
     """*ways* moved so that each group runs unbroken across the antimeridian at x = 180.
 
@@ -1721,13 +1734,6 @@ def _east_of_180(ways: list[_Ring]) -> list[_Ring]:
         ]
         for way, root in zip(ways, roots, strict=True)
     ]
-
-
-def _on_meridian(p: _Point, q: _Point) -> _Point:
-    """Where edge *p*-*q* crosses x = 180 degrees, rounded half up to the grid."""
-    (x0, y0), (x1, y1) = sorted((p, q))
-    num, den = (y1 - y0) * (_HALF_TURN - x0), x1 - x0
-    return _HALF_TURN, y0 + (2 * num + den) // (2 * den)
 
 
 def _clipped(ring: _Ring, *, east: bool) -> _Ring:
