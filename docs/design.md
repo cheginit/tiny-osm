@@ -130,7 +130,9 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     edge in decimal degrees joins that edge, while a validator that works on the binary
     floats, such as GEOS, can see the two rings cross by less than 1e-14 square degrees.
     When an odd number of ways meet at an endpoint, one is left over and dropped, and
-    member order picks which.
+    member order picks which. Rings whose boxes overlap heavily are swept for contacts
+    in O(n log n), unless two edges cross; then every pair of overlapping boxes is
+    compared.
 
 ### D-04: Tiles of at most 2,500 km²
 
