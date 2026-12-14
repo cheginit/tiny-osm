@@ -38,6 +38,13 @@ def test_empty_path_is_the_root_path():
     ]
 
 
+@pytest.mark.parametrize(
+    "path", ["/api%2Finterpreter", "/user%23one/interpreter", "/a%3Fb/interpreter"]
+)
+def test_encoded_path_is_kept(path):
+    assert resolve_servers([f"https://osm.example{path}"]) == [f"https://osm.example{path}"]
+
+
 def test_failover_success_leaves_no_frame_behind():
     # A frame kept alive by a traceback cycle would hold every answer it read.
     backup = "https://backup.example/api/interpreter"
