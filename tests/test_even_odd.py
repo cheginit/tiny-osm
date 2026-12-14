@@ -874,9 +874,10 @@ def test_edges_on_no_ring_drop_in_every_variant(members, area):
 def test_inner_rings_sharing_a_way_given_once_keep_one_outline():
     """Three paths join two junctions, and every variant keeps the same two as a hole.
 
-    The walk starts at (2, 1), the lower junction, on the path that turns least left of
-    the angle -pi: the right square's bottom.  It closes along the shared way, so the right
-    square is the hole, and the left square's other three sides drop.
+    The walk starts at (2, 1), the lower junction, on the first path counterclockwise from
+    the angle -pi: the right square's bottom.  Heading west at (2, 2), it takes the sharpest
+    left turn, down the shared way, so the right square is the hole, and the left square's
+    other three sides drop.
     """
     left, shared, right = (
         [(2, 1), (1, 1), (1, 2), (2, 2)],
