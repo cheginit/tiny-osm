@@ -974,6 +974,9 @@ class _Contacts:
             # A crossing on the grid lies on both edges; one off it needs snap rounding.
             exact = _on_segment(point, p1, p2) and _on_segment(point, q1, q2)
             self.crossings.append(((a, ea), (b, eb), point, exact))
+            # A crossing within a role is a meeting, whether or not a member put a vertex there.
+            if (a < self.outers) == (b < self.outers):
+                self.meets[point].update((a, b))
             link = True
         if link:
             self.links.add((min(a, b), max(a, b)))
@@ -1525,20 +1528,26 @@ class _EvenOdd:
     def _held(self, roots: list[int]) -> list[bool]:
         """Whether each inner ring's block lies in the outer cover, by its corners.
 
-        A corner is a vertex where the ring turns or meets another ring.  A vertex inside a
-        straight stretch is left out, so one that noding put there for edges that cancel
-        holds nothing back.
+        A corner is a vertex where the ring turns or meets another ring, or a point where
+        it crosses an inner ring, itself included.  A vertex inside a straight stretch is left out, so one that noding
+        put there for edges that cancel holds nothing back.
         """
         n, on, meets = self.outers, self.contacts.on, self.contacts.meets
         # Only the vertices of an inner ring that touches an outer ring can lie apart.
         touching = {b for a, b in self.contacts.links if a < n <= b}
         touching.update(r for rs in meets.values() if min(rs) < n for r in rs)
+        crossed: dict[int, set[_Point]] = defaultdict(set)
+        for e, f, point, _ in self.contacts.crossings:
+            if e[0] >= n <= f[0]:
+                crossed[e[0]].add(point)
+                crossed[f[0]].add(point)
         tested = {
             i: [
                 p
                 for a, p, b in zip([ring[-2], *ring[:-2]], ring[:-1], ring[1:], strict=True)
                 if p not in on[i] and (p in meets or not _on_segment(p, a, b))
             ]
+            + [p for p in crossed[i] if p not in on[i]]
             if i in touching
             else ring[:1]
             for i, ring in enumerate(self.rings[n:], n)

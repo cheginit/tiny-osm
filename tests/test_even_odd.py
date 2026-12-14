@@ -84,12 +84,27 @@ def _rings_by_role(
     return areas(outers), areas(inners)
 
 
-def _shared_graph(rings: list[_Grid]) -> dict[Any, set[Any]]:
-    """The graph of the rings and the vertices that rings share."""
+def _meetings(rings: list[_Grid]) -> dict[tuple[int, int], set[int]]:
+    """The rings through each vertex and each crossing, a ring with itself included.
+
+    A crossing rounds to the nearest grid point, half up, as the code rounds it.
+    """
     at: dict[tuple[int, int], set[int]] = {}
     for i, ring in enumerate(rings):
         for p in ring:
             at.setdefault(p, set()).add(i)
+    lines = [LineString(r) for r in rings]
+    for i, j in product(range(len(rings)), repeat=2):
+        if i <= j:
+            meet = shapely.node(lines[i]) if i == j else lines[i].intersection(lines[j])
+            for x, y in shapely.get_coordinates(meet):
+                at.setdefault((math.floor(x + 0.5), math.floor(y + 0.5)), set()).update((i, j))
+    return at
+
+
+def _shared_graph(rings: list[_Grid]) -> dict[Any, set[Any]]:
+    """The graph of the rings and the points where rings meet."""
+    at = _meetings(rings)
     graph: dict[Any, set[Any]] = {i: set() for i in range(len(rings))}
     for p, rs in at.items():
         if len(rs) > 1:
@@ -156,13 +171,15 @@ def _reference(relation: dict[str, Any]) -> Any:
     groups = _blocks([r for _, r in outer_pairs])
     cover = shapely.union_all([_even_odd([outers[i] for i in group]) for group in groups])
     lines = shapely.union_all([LineString(r) for _, r in outer_pairs])
+    meets = _meetings([r for _, r in inners])
 
     def corners(i: int) -> list[Point]:
-        """The vertices where inner ring *i* turns or meets another ring."""
+        """The points where inner ring *i* turns, meets another ring, or crosses a ring."""
         ring = inners[i][1]
         others = {p for r in [*outer_pairs, *inners] if r[1] is not ring for p in r[1]}
         triples = zip([ring[-2], *ring[:-2]], ring[:-1], ring[1:], strict=True)
-        return [
+        crossings = [Point(p) for p, rs in meets.items() if i in rs and p not in ring]
+        return crossings + [
             Point(p) for a, p, b in triples if p in others or LineString([a, b]).disjoint(Point(p))
         ]
 
@@ -1140,3 +1157,20 @@ def test_vertex_inside_a_straight_inner_edge_holds_nothing_back(extra):
     _one_output(
         [[("outer", _DEEP_NOTCH), ("inner", [*_ACROSS_NOTCH[:3], (3, 4), *_ACROSS_NOTCH[3:]])]], 20
     )
+
+
+@pytest.mark.parametrize("x", [2.5, 3, 3.5, 3.75])
+def test_inner_crossing_is_a_corner_with_or_without_a_vertex(x):
+    """The hole crosses a ring in the notch at (3, 4) and (3.5, 4); a doubled path puts (x, 4)."""
+    path = ("inner", [(1, 4), (x, 4), (5, 4)])
+    crossed = [("outer", _DEEP_NOTCH), ("inner", _ACROSS_NOTCH), ("inner", _box(3, 3, 3.5, 5))]
+    _one_output([[*crossed, path, path], crossed], 28)
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_outer_crossing_joins_a_block_with_or_without_a_vertex(dense):
+    """Outer squares cross at (4, 2) and (2, 4), so the inner ring in their overlap lies outside."""
+    squares = [("outer", _square(0, 4)), ("outer", _square(2, 6)), ("inner", _square(2.5, 3.5))]
+    via = [[(4, 2)], [(2, 4)]] if dense else [[], []]
+    paths = [("outer", [(4, 0), *via[0], (4, 4)]), ("outer", [(0, 4), *via[1], (4, 4)])]
+    _one_output([[*squares, *paths, *paths], squares], 24)
