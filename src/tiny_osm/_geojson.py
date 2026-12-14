@@ -1116,6 +1116,9 @@ def _over(edge: _Segment, rings: list[_Ring], shells: int, around: list[int | No
 def _enclosing(rings: list[_Ring], shells: int) -> list[int | None] | None:
     """The smallest of the first *shells* rings around each ring; None when two edges cross.
 
+    Vertical edges are not swept, so a crossing with one goes unseen; callers pass noded
+    rings, which never cross.
+
     The shells run counterclockwise and the rest, the holes, clockwise, and the rings meet
     only at shared vertices.  At a ring's lowest vertex, the face right below its lowest
     edge there is the face right above the edge before it on the sweep line.  That face
