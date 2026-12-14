@@ -73,7 +73,8 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 ### D-03: GeoJSON out, no geometry library
 
-- **Status:** accepted; relations filled by the even-odd rule since 2026-12-14.
+- **Status:** accepted; relations filled by the even-odd rule on the integer grid since
+    2026-12-14.
 - **Decision:** `fetch()` returns a GeoJSON `FeatureCollection` dict built from the
     Overpass `out geom` answer: rings are stitched from member ways, wound per RFC 7946
     (shells counterclockwise, holes clockwise), and the OSM polygon-features rules
@@ -82,14 +83,18 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 - **Relations:** a multipolygon or boundary relation covers the points that an odd
     number of its rings surround, outer and inner alike, provided one of those rings is
     an outer ring. An inner ring counts only when an outer ring holds it: none of its
-    vertices lies strictly outside that ring, and a vertex within a few ulps of the
-    ring's edge counts as on it. Other inner rings are dropped. So shared shell and hole
-    edges cancel, holes that share edges merge, a gap that holes enclose becomes an
-    island, a hole inside a hole is an island, duplicate rings cancel, holes that fill a
-    shell remove it, and a hole that touches its shell at points splits the shell. An
-    outer ring inside another outer ring becomes a hole in it, as GDAL and osmium read
-    it. The output is OGC-valid: rings that meet at a point stay separate rings, and no
-    ring touches itself.
+    vertices lies strictly outside that ring. Other inner rings are dropped. So shared
+    shell and hole edges cancel, holes that share edges merge, a gap that holes enclose
+    becomes an island, a hole inside a hole is an island, duplicate rings cancel, holes
+    that fill a shell remove it, and a hole that touches its shell at points splits the
+    shell. An outer ring inside another outer ring becomes a hole in it, as GDAL and
+    osmium read it. The output is OGC-valid: rings that meet at a point stay separate
+    rings, and no ring touches itself.
+- **Grid:** relations are assembled on the OSM grid of 1e-7 degrees. Each vertex becomes
+    the integers `(round(lon * 1e7), round(lat * 1e7))`, every predicate (orientation, a
+    point on an edge, the order of edges around a vertex, signed area, containment,
+    boxes) is exact integer arithmetic, and the output divides by 1e7. Overpass sends at
+    most 7 decimals, which come back as the same floats.
 - **Why:** Shapely, GEOS, and pandas would undo the small install of D-01, and
     `geopandas.GeoDataFrame.from_features` reads the dict directly. Placing each hole in
     a shell and then cutting, merging, and splitting rings case by case kept emitting
@@ -97,20 +102,28 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     on how many times each edge occurs, so member order and how the ways stitch into
     rings do not change it. Whether an inner ring is held, and which faces lie inside an
     outer ring, are decided per stitched ring, so where ways can stitch into rings more
-    than one way, member order can change the fill. `tests/test_even_odd.py` checks the
-    fill against a shapely reference.
+    than one way, member order can change the fill. Float predicates disagreed on
+    knife-edge input: two edges at nearly one angle sorted in reverse order, a thin
+    triangle's area rounded to zero, and edges on one decimal line crossed another edge
+    at two points an ulp apart. On the integer grid none of these can happen.
+    `tests/test_even_odd.py` checks the fill against a shapely reference that works in
+    the same grid units.
 - **Rejected:** returning a GeoDataFrame or Shapely geometries. Shapely as a runtime
     dependency for assembly: its 2.2 MB wheel pulls in numpy's 15 MB, against D-01.
-- **Limits:** edges that cross, which only invalid input has, split at the exact
-    crossing of their lines, rounded, so edges along one line put one point on the edge
-    they cross; no test covers three edges on different lines crossing at one point.
-    Whether edges cross, and whether a ring's vertex lies on its own edge, is decided on
-    the binary coordinates. Edges on one line in decimal can lie on two lines in binary,
-    such as those along x = 1.5 + 0.1y at seven decimals; they put two points an ulp
-    apart on an edge they cross, which can change the fill while it stays valid: an
-    expected failure in `tests/test_even_odd.py` of area 17.7 fills 20.15. An inner ring
-    held by an outer ring that it pokes out of keeps only its part inside the outer
-    rings.
+    Float predicates with tolerances and exact fallbacks: each knife-edge input they
+    were fixed for led to another where two of them disagreed.
+- **Limits:** input off the grid, such as caller data or synthetic tests, snaps to the
+    nearest grid point, a move of at most 5e-8 degrees (about 5 mm). Vertices that snap
+    together merge, and a ring left with fewer than three distinct points is dropped.
+    Edges that cross, which only invalid input has, get their crossing as a vertex when
+    it falls on the grid. When a crossing among the kept rings falls off the grid, the
+    kept rings are snap rounded (Hobby 1999): each vertex and rounded crossing is the
+    center of a half-open unit pixel, and every edge passes through the center of each
+    pixel it meets. Edges then meet only at shared vertices or overlap whole, so the
+    output stays valid, but an edge can move by up to a pixel, an edge passing within
+    half a unit of a vertex comes to touch it, and a part thinner than a pixel can
+    vanish. An inner ring held by an outer ring that it pokes out of keeps only its part
+    inside the outer rings.
 
 ### D-04: Tiles of at most 2,500 km²
 
