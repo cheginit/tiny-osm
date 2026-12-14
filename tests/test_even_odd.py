@@ -598,6 +598,43 @@ def test_outers_with_overlapping_boxes_match_the_reference(outers):
     _check(relation, _reference(relation))
 
 
+@pytest.mark.parametrize(
+    "ring",
+    [
+        [(0, 1), (2, 0), (0, 2), (3, 0)],
+        [(1, 0), (0, 3), (1, 1), (0, 2)],
+        [(1, 3), (3, 1), (0, 3), (3, 2)],
+    ],
+)
+def test_crossing_rounded_onto_the_grid_moves_the_edges_near_it(ring):
+    """A crossing rounds to a grid point beyond a third edge, which must pass through it too."""
+    grid = _close([(10 + x / 1e7, 20 + y / 1e7) for x, y in ring])
+    for variant in _variants([("outer", grid)]):
+        relation = _relation(variant)
+        _check(relation, _reference(relation))
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_random_crossing_rings_on_a_fine_grid_match_the_reference(seed):
+    rng = random.Random(seed)
+    for _ in range(300):
+        size = rng.choice([4, 8, 30])
+        members = [
+            (
+                "outer" if i == 0 else rng.choice(["outer", "inner"]),
+                _close(
+                    [
+                        (10 + rng.randint(0, size) / 1e7, 20 + rng.randint(0, size) / 1e7)
+                        for _ in range(rng.randint(3, 7))
+                    ]
+                ),
+            )
+            for i in range(rng.randint(1, 3))
+        ]
+        relation = _relation(members)
+        _check(relation, _reference(relation))
+
+
 def test_edges_on_one_decimal_line_cross_another_edge_at_one_point():
     def shear(ring: _Coords) -> _Coords:
         return [(round(x + 0.1 * y, 7), y) for x, y in ring]
