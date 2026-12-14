@@ -336,7 +336,7 @@ class TestAssembleRings:
         assert feat is not None
         assert feat["geometry"]["type"] == "MultiPolygon"
         areas = [[_ring_area(r) for r in polygon] for polygon in feat["geometry"]["coordinates"]]
-        assert areas == expected
+        assert sorted(areas) == sorted(expected)
 
     @pytest.mark.parametrize("scale", [1e-7, 1e-5, 1.0])
     def test_ring_area_holds_at_centimeter_scale(self, scale):
@@ -603,9 +603,9 @@ class TestRelationToFeature:
         assert feat is not None
         assert len(feat["geometry"]["coordinates"]) == 2
 
-    def test_island_sharing_the_hole_boundary_keeps_the_hole_on_the_lake(self):
+    def test_island_filling_its_hole_leaves_the_lake_whole(self):
         # The island's shell and the lake's hole are the same ring, as when one way
-        # serves both roles.
+        # serves both roles: the two cancel.
         ring = [(2, 2), (8, 2), (8, 8), (2, 8), (2, 2)]
         lake = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
         rel = {
@@ -616,9 +616,8 @@ class TestRelationToFeature:
         }
         feat = _relation_to_feature(rel)
         assert feat is not None
-        polygons = feat["geometry"]["coordinates"]
-        assert sorted(len(poly) for poly in polygons) == [1, 2]
-        assert next(poly for poly in polygons if len(poly) == 2)[0][0] == [0, 0]
+        assert feat["geometry"]["type"] == "Polygon"
+        assert [_signed_area(r) for r in feat["geometry"]["coordinates"]] == [100]
 
     def test_member_with_another_role_is_ignored(self):
         outer = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
@@ -890,38 +889,32 @@ def test_many_ways_at_one_endpoint_stitch_in_linear_time():
     _grows_linearly(run, 16000)
 
 
-def test_cut_rebuilds_no_index_of_an_untouched_shell(monkeypatch):
-    from tiny_osm import _geojson
-
-    built: list[list[list[float]]] = []
-
-    class Counting(_Edges):
-        def __init__(self, ring: list[list[float]]) -> None:
-            built.append(ring)
-            super().__init__(ring)
-
-    monkeypatch.setattr(_geojson, "_Edges", Counting)
-    cut = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]
-    untouched = [[10.0, 0.0], [14.0, 0.0], [14.0, 4.0], [10.0, 4.0], [10.0, 0.0]]
-    notch = [[1.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0, 1.0], [1.0, 0.0]]
-    polygons = _geojson._build_polygons([cut, untouched], [notch], 1)
-    assert len(polygons) == 2
-    assert sum(ring is untouched for ring in built) == 1
+def _timed(outers: list, inners: list) -> tuple[list, float]:
+    """The polygons of a relation of *outers* and *inners*, and the seconds they took."""
+    members = [_member("outer", r, ref=i) for i, r in enumerate(outers)]
+    members += [_member("inner", r, ref=len(members) + i) for i, r in enumerate(inners)]
+    rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
+    start = time.perf_counter()
+    feature = _relation_to_feature(rel)
+    elapsed = time.perf_counter() - start
+    assert feature is not None
+    geometry = feature["geometry"]
+    coords = geometry["coordinates"]
+    return ([coords] if geometry["type"] == "Polygon" else coords), elapsed
 
 
 def test_column_of_holes_places_in_linear_time():
     """16,000 holes stacked in one column stay linear."""
-    from tiny_osm._geojson import _build_polygons
 
     def run(n: int) -> float:
-        top = 2.0 * n + 1
-        shell = [[0.0, 0.0], [2.0, 0.0], [2.0, top], [0.0, top], [0.0, 0.0]]
+        k = 1e-3  # keeps the column inside WGS84's range
+        top = (2 * n + 1) * k
+        shell = [(0.0, 0.0), (2 * k, 0.0), (2 * k, top), (0.0, top), (0.0, 0.0)]
         holes = [
-            [[0.5, y], [1.5, y], [1.5, y + 1], [0.5, y + 1], [0.5, y]] for y in range(1, 2 * n, 2)
+            [(0.5 * k, y * k), (1.5 * k, y * k), (1.5 * k, (y + 1) * k), (0.5 * k, (y + 1) * k)]
+            for y in range(1, 2 * n, 2)
         ]
-        start = time.perf_counter()
-        polygons = _build_polygons([shell], holes, 1)
-        elapsed = time.perf_counter() - start
+        polygons, elapsed = _timed([shell], [[*h, h[0]] for h in holes])
         assert len(polygons[0]) == n + 1
         return elapsed
 
@@ -941,7 +934,7 @@ def test_holes_of_two_shells_sharing_an_edge_stay_apart():
     assert sum(_signed_area(p[0]) for p in polygons) == 6
 
 
-def test_holes_filling_their_shell_leave_no_whole_shell_around_an_island():
+def test_holes_filling_their_shell_leave_only_the_island():
     shell = _member("outer", [(0, 0), (4, 0), (4, 2), (0, 2), (0, 0)], ref=1)
     left = _member("inner", [(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)], ref=2)
     right = _member("inner", [(2, 0), (4, 0), (4, 2), (2, 2), (2, 0)], ref=3)
@@ -949,25 +942,27 @@ def test_holes_filling_their_shell_leave_no_whole_shell_around_an_island():
     rel = {"type": "relation", "id": 18, "tags": {"type": "multipolygon"}}
     feat = _relation_to_feature({**rel, "members": [shell, left, right, island]})
     assert feat is not None
-    assert all(_signed_area(p[0]) < 8 for p in feat["geometry"]["coordinates"])
+    assert feat["geometry"]["type"] == "Polygon"
+    assert [_signed_area(r) for r in feat["geometry"]["coordinates"]] == [1]
 
 
-def test_holes_around_gaps_stay_apart_in_linear_time():
-    """A strip of holes three cells tall that encloses 640 gaps is left as it is, linearly."""
-    from tiny_osm._geojson import _build_polygons
+def test_holes_around_gaps_merge_in_linear_time():
+    """A strip of holes three cells tall that encloses 640 gaps leaves them as islands, linearly."""
 
-    def cell(x: int, y: int) -> list[list[float]]:
-        return [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1], [x, y]]
+    def cell(x: float, y: float) -> list[tuple[float, float]]:
+        return [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1), (x, y)]
 
     def run(k: int) -> float:
         middle = [cell(x, 1) for x in range(0, 2 * k + 1, 2)]
         rows = [cell(x, y) for y in (0, 2) for x in range(2 * k + 1)]
         holes = [*middle[1:-1], middle[0], middle[-1], *rows]
-        shell = [[-1, -1], [2 * k + 2, -1], [2 * k + 2, 4], [-1, 4], [-1, -1]]
-        start = time.perf_counter()
-        polygons = _build_polygons([shell], holes, 1)
-        elapsed = time.perf_counter() - start
-        assert len(polygons[0]) == len(holes) + 1
+        shell = [(-1, -1), (2 * k + 2, -1), (2 * k + 2, 4), (-1, 4), (-1, -1)]
+        # Divided by 100, the strip fits inside WGS84's range.
+        small = [[(x / 100, y / 100) for x, y in r] for r in [shell, *holes]]
+        polygons, elapsed = _timed(small[:1], small[1:])
+        assert sorted(len(p) for p in polygons) == [1] * k + [2]
+        areas = sorted(_signed_area(p[0]) * 1e4 for p in polygons)
+        assert areas == pytest.approx([1] * k + [(2 * k + 3) * 5])
         return elapsed
 
     _grows_linearly(run, 640)
@@ -1077,26 +1072,23 @@ def test_hole_left_touching_a_cut_shell_at_points_splits_it(order):
 
 def test_tall_and_short_holes_side_by_side_place_in_linear_time():
     """9,600 thin holes, every third 9,600 times taller than the rest, stay linear."""
-    from tiny_osm._geojson import _build_polygons
 
     def run(n: int) -> float:
         s = 1e-4
         holes = [
             [
-                [2 * i * s, 0.0],
-                [(2 * i + 1) * s, 0.0],
-                [(2 * i + 1) * s, h],
-                [2 * i * s, h],
-                [2 * i * s, 0.0],
+                (2 * i * s, 0.0),
+                ((2 * i + 1) * s, 0.0),
+                ((2 * i + 1) * s, h),
+                (2 * i * s, h),
+                (2 * i * s, 0.0),
             ]
             for i in range(n)
             for h in [s * (n if i % 3 == 0 else 1)]
         ]
         top = (n + 1) * s
-        shell = [[-s, -s], [2 * n * s, -s], [2 * n * s, top], [-s, top], [-s, -s]]
-        start = time.perf_counter()
-        polygons = _build_polygons([shell], holes, 1)
-        elapsed = time.perf_counter() - start
+        shell = [(-s, -s), (2 * n * s, -s), (2 * n * s, top), (-s, top), (-s, -s)]
+        polygons, elapsed = _timed([shell], holes)
         assert len(polygons[0]) == n + 1
         return elapsed
 
@@ -1105,17 +1097,33 @@ def test_tall_and_short_holes_side_by_side_place_in_linear_time():
 
 def test_hole_beside_many_shells_places_in_linear_time():
     """A hole of 4,000 vertices beside 4,000 small shells stays linear."""
-    from tiny_osm._geojson import _build_polygons
 
     def run(n: int) -> float:
-        shells = [[[x, 0.0], [x + 0.5, 0.0], [x + 0.5, 0.5], [x, 0.5], [x, 0.0]] for x in range(n)]
-        shells.append([[0.0, 1.0], [n, 1.0], [n, 3.0], [0.0, 3.0], [0.0, 1.0]])
-        hole = [[0.5 + x / 2, 1.5] for x in range(2 * n - 2)]
-        hole += [[n - 1.0, 2.5], [0.5, 2.5], [0.5, 1.5]]
-        start = time.perf_counter()
-        polygons = _build_polygons(shells, [hole], 1)
-        elapsed = time.perf_counter() - start
-        assert [len(p) for p in polygons] == [1] * n + [2]
+        shells = [[(x, 0.0), (x + 0.5, 0.0), (x + 0.5, 0.5), (x, 0.5), (x, 0.0)] for x in range(n)]
+        shells.append([(0.0, 1.0), (n, 1.0), (n, 3.0), (0.0, 3.0), (0.0, 1.0)])
+        hole = [(0.5 + x / 2, 1.5) for x in range(2 * n - 2)]
+        hole += [(n - 1.0, 2.5), (0.5, 2.5), (0.5, 1.5)]
+        polygons, elapsed = _timed(shells, [hole])
+        assert sorted(len(p) for p in polygons) == [1] * n + [2]
         return elapsed
+
+
+def test_small_holes_beside_a_dense_shell_edge_place_in_linear_time():
+    """8,000 small holes, each just above one of the 8,000 edges of the shell's base."""
+
+    def run(n: int) -> float:
+        shell = [*[(i / n, 0.0) for i in range(n + 1)], (1, 1), (0, 1), (0, 0)]
+        holes = [
+            [
+                ((i + a) / n, b / n)
+                for a, b in [(0.1, 0.1), (0.9, 0.1), (0.9, 0.8), (0.1, 0.8), (0.1, 0.1)]
+            ]
+            for i in range(n)
+        ]
+        polygons, elapsed = _timed([shell], holes)
+        assert len(polygons[0]) == n + 1
+        return elapsed
+
+    _grows_linearly(run, 8000)
 
     _grows_linearly(run, 4000)

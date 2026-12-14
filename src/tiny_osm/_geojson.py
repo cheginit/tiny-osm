@@ -27,6 +27,7 @@ Geometry rules
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict, deque
 from itertools import pairwise, takewhile
 from math import atan2, floor, isqrt
@@ -437,21 +438,6 @@ def _ring_holds(
     return bool(off_edge) and all(edges.contains(p) for p in off_edge)
 
 
-def _holder(edges: list[_Edges], inner: _Ring) -> tuple[int, list[list[float]]] | None:
-    """First ring in *edges* that holds *inner*, as its index and *inner*'s vertices on its edges."""
-    xmin, xmax = min(p[0] for p in inner), max(p[0] for p in inner)
-    ymin, ymax = min(p[1] for p in inner), max(p[1] for p in inner)
-    for i, outer in enumerate(edges):
-        if not (
-            outer.xmin <= xmin and xmax <= outer.xmax and outer.ymin <= ymin and ymax <= outer.ymax
-        ):
-            continue
-        touching = [p for p in inner[:-1] if outer.touches(p)]
-        if _ring_holds(outer, inner, touching):
-            return i, touching
-    return None
-
-
 def _add_loops(chain: _Ring, rings: list[_Ring], nested: list[tuple[_Ring, _Ring]]) -> None:
     """Split closed *chain* at repeated vertices.
 
@@ -464,22 +450,6 @@ def _add_loops(chain: _Ring, rings: list[_Ring], nested: list[tuple[_Ring, _Ring
             rings.append(ring)
         else:
             nested.append((ring, sibling))
-
-
-def _split_nested(
-    nested: list[tuple[_Ring, _Ring]], others: list[_Ring]
-) -> tuple[list[_Ring], list[_Ring]]:
-    """Split nested loops into those that keep their member's role and those that flip it.
-
-    A loop inside a sibling loop bounds the other side (a hole in a shell), unless one of
-    *others*, the rings of the other role, lies between the two.
-    """
-    keep: list[_Ring] = []
-    flip: list[_Ring] = []
-    for loop, sibling in nested:
-        between = any(_ring_holds(sibling, r) and _ring_holds(r, loop) for r in others)
-        (keep if between else flip).append(loop)
-    return keep, flip
 
 
 def _assemble_rings(ways: list[_Ring]) -> tuple[list[_Ring], list[tuple[_Ring, _Ring]]]:
@@ -527,111 +497,6 @@ def _ring_area(ring: list[list[float]]) -> float:
     return abs(_signed_area(ring))
 
 
-def _edge(a: list[float], b: list[float]) -> frozenset[tuple[float, float]]:
-    return frozenset(((a[0], a[1]), (b[0], b[1])))
-
-
-def _with_vertices(ring: list[list[float]], points: list[list[float]]) -> list[list[float]]:
-    """*ring* with each of *points* that lies inside one of its edges inserted there."""
-    edges = _Edges(ring)
-    on_edge: dict[int, list[list[float]]] = defaultdict(list)
-    for p in points:
-        for k in edges.edges_through(p):
-            if p not in (ring[k], ring[k + 1]):
-                on_edge[k].append(p)
-    refined = [ring[0]]
-    for k, (a, b) in enumerate(pairwise(ring)):
-        between = sorted(on_edge.get(k, []), key=lambda p: abs(p[0] - a[0]) + abs(p[1] - a[1]))
-        refined += [*between, b]
-    return refined
-
-
-def _split_at_contacts(outer: _Ring, inner: _Ring) -> list[_Ring] | None:
-    """Pieces of *outer* minus *inner* when the two rings meet only at vertices.
-
-    The pieces are the cycles of *outer* run counterclockwise and *inner* clockwise,
-    taking the outgoing edge that turns furthest left where the rings meet.
-    """
-    edges = [
-        (a, b)
-        for ring, ccw in ((outer, True), (inner, False))
-        for a, b in pairwise(ring if (_signed_area(ring) > 0) == ccw else ring[::-1])
-    ]
-    starts: dict[tuple[float, float], list[int]] = defaultdict(list)
-    for k, (a, _) in enumerate(edges):
-        starts[_endpoint(a)].append(k)
-
-    def turn(k: int, m: int) -> float:
-        (a, b), c = edges[k], edges[m][1]
-        ux, uy, vx, vy = b[0] - a[0], b[1] - a[1], c[0] - b[0], c[1] - b[1]
-        return atan2(ux * vy - uy * vx, ux * vx + uy * vy)
-
-    after = [max(starts[_endpoint(b)], key=lambda m: turn(k, m)) for k, (_, b) in enumerate(edges)]
-    if len(set(after)) < len(edges):
-        return None
-    pieces: list[_Ring] = []
-    seen = [False] * len(edges)
-    for first in range(len(edges)):
-        ring: _Ring = []
-        k = first
-        while not seen[k]:
-            seen[k] = True
-            ring.append(edges[k][0])
-            k = after[k]
-        if ring:
-            pieces.append([*ring, ring[0]])
-    return pieces if all(_signed_area(p) > 0 for p in pieces) else None
-
-
-def _cut_shared_edges(
-    outer: list[list[float]], inner: list[list[float]], touching: list[list[float]]
-) -> list[list[list[float]]] | None:
-    """Rings of *outer* minus *inner* when they share an edge or split it, else ``None``.
-
-    A hole on its shell's boundary is an invalid polygon, so the shared edges cancel
-    and the remaining edges of both rings re-stitch into the shell's new boundary.
-    Each ring first gains the other's vertices that lie on its edges (*touching* holds
-    *inner*'s), so a shared stretch cancels however the two ways split it.
-    """
-    if len(touching) < 2:
-        return None  # an edge on the shell, or a split, needs two hole vertices on it
-    outer = _with_vertices(outer, touching)
-    inner = _with_vertices(inner, outer[:-1])
-    shared = {_edge(a, b) for a, b in pairwise(outer)} & {_edge(a, b) for a, b in pairwise(inner)}
-    if not shared:  # the hole meets the shell at two or more points, which split it
-        if (pieces := _split_at_contacts(outer, inner)) is None:
-            logger.debug(f"a hole meeting its shell at {len(touching)} points could not split it")
-        return pieces
-    segments = [
-        [a, b] for ring in (outer, inner) for a, b in pairwise(ring) if _edge(a, b) not in shared
-    ]
-    rings, nested = _assemble_rings(segments)
-    return None if nested else rings
-
-
-def _merge_group(group: list[_Ring]) -> list[_Ring] | None:
-    """Union of edge-sharing rings, or ``None`` if they overlap or enclose a gap."""
-    areas = [_signed_area(ring) for ring in group]
-    directed: dict[tuple[tuple[float, float], tuple[float, float]], _Ring] = {}
-    for ring, area in zip(group, areas, strict=True):
-        for a, b in pairwise(ring if area > 0 else ring[::-1]):
-            key = (_endpoint(a), _endpoint(b))
-            if key in directed:
-                return None  # counterclockwise rings run a shared edge one way only if they overlap
-            directed[key] = [a, b]
-    segments = [seg for (a, b), seg in directed.items() if (b, a) not in directed]
-    rings, nested = _assemble_rings(segments)
-    # An enclosed gap adds its area twice: once in the outer boundary, once as its own ring.
-    total = sum(map(abs, areas))
-    if (
-        nested
-        or sum(len(r) - 1 for r in rings) != len(segments)
-        or abs(sum(map(_ring_area, rings)) - total) > total * 1e-9
-    ):
-        return None
-    return rings
-
-
 def _touching_boxes(boxes: list[tuple[float, float, float, float]]) -> list[tuple[int, int]]:
     """Pairs of boxes ``(xmin, xmax, ymin, ymax)`` that overlap or touch.
 
@@ -666,111 +531,382 @@ def _touching_boxes(boxes: list[tuple[float, float, float, float]]) -> list[tupl
     return pairs
 
 
-def _vertices_on_others(rings: list[_Ring], keys: list[int | None]) -> dict[int, list[list[float]]]:
-    """For each ring that touches another of the same key, the other's vertices on its edges."""
-    boxes = [
-        (min(p[0] for p in r), max(p[0] for p in r), min(p[1] for p in r), max(p[1] for p in r))
-        for r in rings
-    ]
-    edges: dict[int, _Edges] = {}
-    on: dict[int, dict[tuple[float, float], list[float]]] = {}
-    for i, j in _touching_boxes(boxes) if rings else []:
-        if keys[i] is None or keys[i] != keys[j]:
-            continue
-        for a, b in ((i, j), (j, i)):
-            bx0, bx1, by0, by1 = boxes[a]
-            near = [p for p in rings[b][:-1] if bx0 <= p[0] <= bx1 and by0 <= p[1] <= by1]
-            if near and a not in edges:
-                edges[a] = _Edges(rings[a])
-            if touching := {_endpoint(p): p for p in near if edges[a].touches(p)}:
-                on.setdefault(a, {}).update(touching)
-                on.setdefault(b, {})
-    return {i: list(points.values()) for i, points in on.items()}
+# ---------------------------------------------------------------------------
+# Even-odd fill of a relation's rings
+# ---------------------------------------------------------------------------
 
 
-def _edge_groups(rings: dict[int, _Ring], keys: list[int | None]) -> list[list[int]]:
-    """Groups of two or more *rings* of one key linked by shared edges, by ascending index."""
-    owner: dict[tuple[int | None, frozenset[tuple[float, float]]], int] = {}
-    links: dict[int, set[int]] = defaultdict(set)
-    for i, ring in rings.items():
-        for a, b in pairwise(ring):
-            if (j := owner.setdefault((keys[i], _edge(a, b)), i)) != i:
-                links[i].add(j)
-                links[j].add(i)
-    groups: list[list[int]] = []
-    seen: set[int] = set()
-    for i in sorted(links):
-        if i not in seen:
-            seen.add(i)
-            group, stack = [i], [i]
-            while stack:
-                for j in links[stack.pop()] - seen:
-                    seen.add(j)
-                    group.append(j)
-                    stack.append(j)
-            groups.append(sorted(group))
-    return groups
+_Point = tuple[float, float]
+_Box = tuple[float, float, float, float]
 
 
-def _merge_adjacent(
-    holes: list[_Ring], holders: list[int | None], shells: list[_Edges]
-) -> list[_Ring]:
-    """*holes* with those of one shell that share an edge merged, as holes touch only at points.
+def _on_segment(p: list[float], a: list[float], b: list[float]) -> bool:
+    """Return ``True`` if *p* lies on segment *a*-*b*.
 
-    Each hole first gains the vertices of the others that lie on its edges, so a shared
-    stretch cancels however the ways split it.  *holders* gives each hole's shell index.
+    *p* must lie in the segment's box; its distance from the line may be a few ulps, as a
+    point computed on a sloping edge rounds to.
     """
-    refined = {
-        i: _with_vertices(holes[i], pts) for i, pts in _vertices_on_others(holes, holders).items()
-    }
-    merged: dict[int, list[_Ring]] = {}
-    for group in _edge_groups(refined, holders):
-        shell = shells[holders[group[0]] or 0]
-        union = _merge_group([refined[i] for i in group])
-        # A union that fills its shell would leave the shell unplaced, so keep the holes apart.
-        if union is not None and all(_ring_holds(shell, ring) for ring in union):
-            merged |= {key: [] for key in group}
-            merged[group[0]] = union
-    return [ring for i, r in enumerate(holes) for ring in merged.get(i, [r])]
+    (x, y), (x0, y0), (x1, y1) = p, a, b
+    return (
+        min(x0, x1) <= x <= max(x0, x1)
+        and min(y0, y1) <= y <= max(y0, y1)
+        and abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0))
+        <= (abs(x1 - x0) + abs(y1 - y0)) * (abs(x0) + abs(y0) + abs(x1) + abs(y1)) * 2**-50
+    )
 
 
-def _build_polygons(
-    outer_rings: list[list[list[float]]], inner_rings: list[list[list[float]]], relation_id: int
-) -> list[list[list[list[float]]]]:
-    """Give each inner ring to the innermost outer ring that holds it."""
-    # Smallest shell first, so a hole goes to the innermost shell around it (a pond on
-    # an island in a lake). An island whose shell is the lake's hole holds no vertex of
-    # that hole strictly inside, so the hole passes on to the lake.
-    outers = sorted(outer_rings, key=_ring_area)
-    edges = [_Edges(ring) for ring in outers] if inner_rings else []
-    # Holes merge only within their shell: holes of two shells that share an edge stay apart.
-    holders = [None if (f := _holder(edges, inner)) is None else f[0] for inner in inner_rings]
-    inner_rings = _merge_adjacent(inner_rings, holders, edges)
-    placed: list[tuple[list[list[float]], int | None]] = []
-    cut = True
-    while cut:  # a cut can put another hole on its shell, so place the rest until none cuts
-        placed, cut = [], False
-        for inner in inner_rings:
-            found = _holder(edges, inner)
-            pieces = None if found is None else _cut_shared_edges(outers[found[0]], inner, found[1])
-            if found is None or pieces is None:
-                placed.append((inner, None if found is None else found[0]))
-            else:
-                outers[found[0] : found[0] + 1] = pieces
-                edges[found[0] : found[0] + 1] = [_Edges(ring) for ring in pieces]
-                cut = True
-        if cut:
-            order = sorted(range(len(outers)), key=lambda i: _ring_area(outers[i]))
-            outers, edges = [outers[i] for i in order], [edges[i] for i in order]
-            inner_rings = [inner for inner, _ in placed]
+def _ring_box(ring: _Ring) -> _Box:
+    xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+    return min(xs), max(xs), min(ys), max(ys)
 
-    polygons = [[ring] for ring in outers]
-    for inner, idx in placed:
-        if idx is None:
-            logger.debug(f"relation {relation_id}: inner ring lies in no outer ring")
+
+class _Chains:
+    """A ring cut into chains monotone in both x and y, so a chain's ends bound its box.
+
+    Each chain lists its vertices by ascending x, with the ring index of its first vertex
+    and the step, 1 or -1, to the next one's.  A monotone chain cannot cross itself.
+    """
+
+    def _add(self, ring: _Ring, start: int, end: int, *, rising: bool) -> None:
+        if rising:
+            self.chains.append((ring[start : end + 1], start, 1))
         else:
-            polygons[idx].append(inner)
+            self.chains.append((ring[start : end + 1][::-1], end, -1))
+
+    def __init__(self, ring: _Ring) -> None:
+        self.chains: list[tuple[_Ring, int, int]] = []
+        (x0, y0), (x1, y1) = ring[0], ring[1]
+        kind, start = (x1 > x0, y1 > y0), 0
+        for k in range(1, len(ring) - 1):
+            (x0, y0), (x1, y1) = ring[k], ring[k + 1]
+            if (x1 > x0, y1 > y0) != kind:
+                self._add(ring, start, k, rising=kind[0])
+                kind, start = (x1 > x0, y1 > y0), k
+        self._add(ring, start, len(ring) - 1, rising=kind[0])
+
+    def contains(self, point: list[float]) -> bool:
+        """Ray-casting point-in-ring test, for a point off the ring."""
+        x, y = point[0], point[1]
+        inside = False
+        for pts, _, _ in self.chains:
+            if pts[0][0] <= x < pts[-1][0]:
+                k = bisect_right(pts, x, key=lambda p: p[0]) - 1
+                (x0, y0), (x1, y1) = pts[k], pts[k + 1]
+                if y < y0 + (y1 - y0) * (x - x0) / (x1 - x0):
+                    inside = not inside
+        return inside
+
+
+_RingEdge = tuple[int, int, list[float], list[float]]
+
+
+def _crossing(
+    p1: list[float], p2: list[float], q1: list[float], q2: list[float]
+) -> list[float] | None:
+    """The point where segments *p1*-*p2* and *q1*-*q2* properly cross, if they do."""
+    ux, uy, vx, vy = p2[0] - p1[0], p2[1] - p1[1], q2[0] - q1[0], q2[1] - q1[1]
+    c1 = ux * (q1[1] - p1[1]) - uy * (q1[0] - p1[0])
+    c2 = ux * (q2[1] - p1[1]) - uy * (q2[0] - p1[0])
+    c3 = vx * (p1[1] - q1[1]) - vy * (p1[0] - q1[0])
+    c4 = vx * (p2[1] - q1[1]) - vy * (p2[0] - q1[0])
+    if (c1 < 0 < c2 or c2 < 0 < c1) and (c3 < 0 < c4 or c4 < 0 < c3):
+        t = c3 / (c3 - c4)
+        return [p1[0] + t * ux, p1[1] + t * uy]
+    return None
+
+
+class _Contacts:
+    """Where rings meet: each other's vertices on their edges, crossings, and links."""
+
+    def _insert(self, first: _RingEdge, second: _RingEdge) -> bool:
+        """Mark the ends of *second* that lie inside the edge *first* for insertion there."""
+        (a, ea, p1, p2), (b, _, q1, q2) = first, second
+        found = False
+        for q in (q1, q2):
+            if q not in (p1, p2) and _on_segment(q, p1, p2):
+                self.splits[a, ea].append((q, b))
+                self.on[b, a].add((q[0], q[1]))
+                found = True
+        return found
+
+    def _meet(self, first: _RingEdge, second: _RingEdge) -> None:
+        (a, ea, p1, p2), (b, eb, q1, q2) = first, second
+        link = self._insert(first, second) | self._insert(second, first)
+        shared = [(p[0], p[1]) for p in (p1, p2) if p in (q1, q2)]
+        if shared and a != b:
+            self.on[a, b].update(shared)
+            self.on[b, a].update(shared)
+            link = True
+        elif not shared and not link and (point := _crossing(p1, p2, q1, q2)) is not None:
+            self.splits[a, ea].append((point, b))
+            self.splits[b, eb].append((point, a))
+            link = True
+        if link:
+            self.links.add((min(a, b), max(a, b)))
+
+    def _walk(self, first: tuple[int, int], second: tuple[int, int], chains: list[_Chains]) -> None:
+        """Meet every edge of one chain with each edge of the other whose box touches it."""
+        (a, ca), (b, cb) = first, second
+        (pa, fa, sa), (pb, fb, sb) = chains[a].chains[ca], chains[b].chains[cb]
+        stack = [(0, len(pa) - 1, 0, len(pb) - 1)]
+        while stack:
+            i, j, k, m = stack.pop()
+            (ax0, ay0), (ax1, ay1), (bx0, by0), (bx1, by1) = pa[i], pa[j], pb[k], pb[m]
+            if (
+                ax1 < bx0
+                or bx1 < ax0
+                or max(ay0, ay1) < min(by0, by1)
+                or max(by0, by1) < min(ay0, ay1)
+            ):
+                continue
+            if j - i > 1 and j - i >= m - k:
+                mid = (i + j) // 2
+                stack += [(i, mid, k, m), (mid, j, k, m)]
+            elif m - k > 1:
+                mid = (k + m) // 2
+                stack += [(i, j, k, mid), (i, j, mid, m)]
+            else:
+                ea = fa + i if sa == 1 else fa - i - 1
+                eb = fb + k if sb == 1 else fb - k - 1
+                self._meet((a, ea, pa[i], pa[j]), (b, eb, pb[k], pb[m]))
+
+    def __init__(self, chains: list[_Chains]) -> None:
+        # Points to insert in a ring's edge, keyed by (ring, edge), each with its source ring.
+        self.splits: dict[tuple[int, int], list[tuple[list[float], int]]] = defaultdict(list)
+        # Ring pairs (a <= b) that touch or cross; (a, a) when a ring touches itself.
+        self.links: set[tuple[int, int]] = set()
+        # Under (a, b), the vertices of ring a on ring b's boundary.
+        self.on: dict[tuple[int, int], set[_Point]] = defaultdict(set)
+        boxes: list[_Box] = []
+        owners: list[tuple[int, int]] = []
+        for r, ring_chains in enumerate(chains):
+            for c, (pts, _, _) in enumerate(ring_chains.chains):
+                ya, yb = pts[0][1], pts[-1][1]
+                boxes.append((pts[0][0], pts[-1][0], min(ya, yb), max(ya, yb)))
+                owners.append((r, c))
+        for u, v in _touching_boxes(boxes) if len(boxes) > 1 else []:
+            self._walk(owners[u], owners[v], chains)
+
+
+def _filled(state: int) -> bool:
+    """A face is filled inside an odd number of rings, one of them an outer ring."""
+    return state & 1 == 1 and state > 1
+
+
+class _Graph:
+    """Edges with each vertex's neighbors in angle order, and the cycles around faces.
+
+    A directed edge's face lies on its left, so the next edge of a face turns furthest
+    right.
+    """
+
+    def __init__(self, edges: list[tuple[_Point, _Point]]) -> None:
+        self.around: dict[_Point, list[_Point]] = defaultdict(list)
+        for p, q in edges:
+            self.around[p].append(q)
+            self.around[q].append(p)
+        self.slot: dict[tuple[_Point, _Point], int] = {}
+        for (px, py), ends in self.around.items():
+            ends.sort(key=lambda q: atan2(q[1] - py, q[0] - px))
+            for i, q in enumerate(ends):
+                self.slot[(px, py), q] = i
+        self.face: dict[tuple[_Point, _Point], int] = {}
+        self.cycles: list[list[tuple[_Point, _Point]]] = []
+        for first in self.slot:
+            edge, cycle = first, []
+            while edge not in self.face:
+                self.face[edge] = len(self.cycles)
+                cycle.append(edge)
+                p, q = edge
+                edge = (q, self.around[q][self.slot[q, p] - 1])
+            if cycle:
+                self.cycles.append(cycle)
+
+    def rings(self, bounding: set[tuple[_Point, _Point]]) -> list[_Ring]:
+        """Simple rings of the *bounding* edges, each turning furthest right where they meet."""
+        rings: list[_Ring] = []
+        seen: set[tuple[_Point, _Point]] = set()
+        for first in self.slot:
+            if first not in bounding or first in seen:
+                continue
+            edge, ring = first, []
+            while edge not in seen:
+                seen.add(edge)
+                p, q = edge
+                ring.append([p[0], p[1]])
+                ends, i = self.around[q], self.slot[q, p] - 1
+                while (q, ends[i % len(ends)]) not in bounding:
+                    i -= 1
+                edge = (q, ends[i % len(ends)])
+            rings += _split_at_repeats([*ring, ring[0]])
+        return rings
+
+
+def _faces(paths: list[tuple[list[_Point], int]], outside: int) -> list[_Ring]:
+    """Rings around the filled faces of closed, noded *paths*, the filled side on the left.
+
+    Crossing a path flips a face's state by the path's bits, and *outside* is the state
+    of the face left of the lowest vertex.  Rings that meet at a vertex come back apart.
+    """
+    flips: dict[tuple[_Point, _Point], int] = defaultdict(int)
+    for pts, bits in paths:
+        for p, q in pairwise(pts):
+            if p != q:
+                flips[(p, q) if p < q else (q, p)] ^= bits
+    graph = _Graph(list(flips))
+    # Every neighbor of the lowest vertex lies right of it, so the last turns furthest left.
+    low = min(graph.around)
+    state = {graph.face[low, graph.around[low][-1]]: outside}
+    queue = list(state)
+    for c in queue:
+        for p, q in graph.cycles[c]:
+            if (other := graph.face[q, p]) not in state:
+                state[other] = state[c] ^ flips[(p, q) if p < q else (q, p)]
+                queue.append(other)
+    face = graph.face
+    return graph.rings(
+        {e for e in face if _filled(state[face[e]]) and not _filled(state[face[e[1], e[0]]])}
+    )
+
+
+def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_Point]:
+    """*ring* with the points other kept rings put on its edges."""
+    pts: list[_Point] = [(ring[0][0], ring[0][1])]
+    for k, (a, b) in enumerate(pairwise(ring)):
+        if extra := contacts.splits.get((r, k)):
+            ax, ay = a
+            on = {(p[0], p[1]) for p, source in extra if kept[source]}
+            pts += sorted(on, key=lambda p: abs(p[0] - ax) + abs(p[1] - ay))
+        pts.append((b[0], b[1]))
+    return pts
+
+
+def _with_holes(
+    shells: list[tuple[_Ring, _Chains | None]], holes: list[_Ring], relation_id: int
+) -> list[list[_Ring]]:
+    """Give each hole to the smallest shell around it."""
+    polygons = [[shell] for shell, _ in shells]
+    if len(shells) == 1:
+        polygons[0] += holes
+        return polygons
+    points = [[(h[0][0] + h[1][0]) / 2, (h[0][1] + h[1][1]) / 2] for h in holes]
+    boxes = [_ring_box(shell) for shell, _ in shells] + [(x, x, y, y) for x, y in points]
+    owner: list[int | None] = [None] * len(holes)
+    areas: dict[int, float] = {}
+    chains: dict[int, _Chains] = {}
+    for i, j in _touching_boxes(boxes) if holes else []:
+        s, h = min(i, j), max(i, j) - len(shells)
+        if s >= len(shells) or h < 0:
+            continue
+        if s not in chains:
+            shell, index = shells[s]
+            chains[s] = index or _Chains(shell)
+            areas[s] = _ring_area(shell)
+        if chains[s].contains(points[h]) and ((o := owner[h]) is None or areas[s] < areas[o]):
+            owner[h] = s
+    for hole, s in zip(holes, owner, strict=True):
+        if s is None:
+            logger.debug(f"relation {relation_id}: a hole of the even-odd fill has no shell")
+        else:
+            polygons[s].append(hole)
     return polygons
+
+
+class _EvenOdd:
+    """The even-odd fill of a relation's outer rings and the inner rings they hold.
+
+    An inner ring is held by an outer ring that none of its vertices lies strictly outside;
+    the others are dropped.  The fill is clipped to the outer rings.  A face's state has
+    bit 0 for the parity of the rings around it and bit i + 1 for outer ring i.
+    """
+
+    def _held(self, i: int) -> bool:
+        x0, x1, y0, y1 = self.boxes[i]
+        for o in self.partners[i]:
+            ox0, ox1, oy0, oy1 = self.boxes[o]
+            if o >= self.outers or not (ox0 <= x0 and x1 <= ox1 and oy0 <= y0 and y1 <= oy1):
+                continue
+            ring, chains = self.rings[i], self.chains[o]
+            if (o, i) not in self.contacts.links:
+                if chains.contains(ring[0]):
+                    return True
+            elif all((p[0], p[1]) in self.contacts.on[i, o] or chains.contains(p) for p in ring):
+                return True
+        logger.debug(f"relation {self.relation_id}: inner ring lies in no outer ring")
+        return False
+
+    def __init__(self, outers: list[_Ring], inners: list[_Ring], relation_id: int) -> None:
+        self.relation_id = relation_id
+        self.outers = len(outers)
+        self.rings = rings = [*outers, *inners]
+        self.chains = [_Chains(ring) for ring in rings]
+        self.contacts = _Contacts(self.chains)
+        self.boxes = [_ring_box(ring) for ring in rings]
+        self.partners: list[list[int]] = [[] for _ in rings]
+        for i, j in _touching_boxes(self.boxes) if len(rings) > 1 else []:
+            self.partners[i].append(j)
+            self.partners[j].append(i)
+        self.kept = [i < len(outers) or self._held(i) for i in range(len(rings))]
+        self.bits = [1 | 2 << i if i < len(outers) else 1 for i in range(len(rings))]
+
+    def _outside(self, point: list[float], members: set[int]) -> int:
+        """The state at *point*, off every ring in *members*, from the other kept rings."""
+        state = 0
+        for b in {b for a in members for b in self.partners[a]} - members:
+            x0, x1, y0, y1 = self.boxes[b]
+            inside = x0 <= point[0] <= x1 and y0 <= point[1] <= y1
+            if self.kept[b] and inside and self.chains[b].contains(point):
+                state ^= self.bits[b]
+        return state
+
+    def _groups(self) -> tuple[list[list[int]], set[int]]:
+        """Kept rings grouped by the links between them, and the rings with any link."""
+        parent = list(range(len(self.rings)))
+
+        def root(i: int) -> int:
+            while parent[i] != i:
+                parent[i] = i = parent[parent[i]]
+            return i
+
+        linked: set[int] = set()
+        for a, b in self.contacts.links:
+            if self.kept[a] and self.kept[b]:
+                linked.update((a, b))
+                parent[root(a)] = root(b)
+        groups: dict[int, list[int]] = defaultdict(list)
+        for i in range(len(self.rings)):
+            if self.kept[i]:
+                groups[root(i)].append(i)
+        return list(groups.values()), linked
+
+    def polygons(self) -> list[list[_Ring]]:
+        """Polygons, shell first, of the fill."""
+        shells: list[tuple[_Ring, _Chains | None]] = []
+        holes: list[_Ring] = []
+        groups, linked = self._groups()
+        for members in groups:
+            if len(members) == 1 and members[0] not in linked:
+                # A ring that meets no other is a shell or a hole whole, or bounds nothing.
+                (r,) = members
+                ring, state = self.rings[r], self._outside(self.rings[r][0], {r})
+                if _filled(state) != _filled(state ^ self.bits[r]):
+                    ccw = _signed_area(ring) > 0
+                    if _filled(state ^ self.bits[r]):
+                        shells.append((ring if ccw else ring[::-1], self.chains[r]))
+                    else:
+                        holes.append(ring[::-1] if ccw else ring)
+                continue
+            paths = [
+                (_noded(self.rings[r], r, self.contacts, self.kept), self.bits[r]) for r in members
+            ]
+            low = min(p for pts, _ in paths for p in pts)
+            for loop in _faces(paths, self._outside([low[0], low[1]], set(members))):
+                area = _signed_area(loop)
+                if area > 0:
+                    shells.append((loop, None))
+                elif area < 0:
+                    holes.append(loop)
+        return _with_holes(shells, holes, self.relation_id)
 
 
 # Relation types whose outer and inner member ways bound an area.
@@ -802,15 +938,11 @@ def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
 
     outer_rings, outer_nested = _assemble_rings(ways["outer"])
     inner_rings, inner_nested = _assemble_rings(ways["inner"])
-    outer_keep, outer_flip = _split_nested(outer_nested, inner_rings)
-    inner_keep, inner_flip = _split_nested(inner_nested, outer_rings)
-    outer_rings = [*outer_rings, *outer_keep, *inner_flip]
-    inner_rings = [*inner_rings, *inner_keep, *outer_flip]
+    outer_rings += [loop for loop, _ in outer_nested]
+    inner_rings += [loop for loop, _ in inner_nested]
     if not outer_rings:
         return None
-    polygons = [
-        _wound(rings) for rings in _build_polygons(outer_rings, inner_rings, relation["id"])
-    ]
+    polygons = _EvenOdd(outer_rings, inner_rings, relation["id"]).polygons()
     if not polygons:
         return None
     if len(polygons) == 1:

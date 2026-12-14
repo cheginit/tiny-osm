@@ -58,6 +58,8 @@ test = [
   "pytest",
   "pytest-cov",
   "pytest-sugar",
+  # The reference for multipolygon assembly in tests/test_even_odd.py; never a runtime import.
+  "shapely>=2",
 ]
 docs = [
   "mkdocstrings-python",
