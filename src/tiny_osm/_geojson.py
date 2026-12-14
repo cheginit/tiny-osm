@@ -34,7 +34,7 @@ from typing import Any
 
 from tiny_osm._logging import logger
 
-__all__ = ["elements_to_features"]
+__all__ = ["FeatureMerger", "elements_to_features"]
 
 # ---------------------------------------------------------------------------
 # Tag heuristics
@@ -593,37 +593,57 @@ def _element_to_feature(element: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+class FeatureMerger:
+    """Convert Overpass responses one at a time into one deduplicated FeatureCollection.
+
+    Elements are deduplicated by ``(type, id)`` across all responses, so the same way
+    appearing in two tile responses is emitted once, at its first position. Each response
+    is converted as it is added, so the caller can drop it right away.
+    """
+
+    def __init__(self) -> None:
+        # Per element, the incomplete-way count and feature of its best copy so far, or
+        # None while no copy converts.
+        self._best: dict[tuple[str, int], tuple[int, dict[str, Any]] | None] = {}
+
+    def add(self, response: dict[str, Any]) -> None:
+        """Convert and merge one Overpass response."""
+        if remark := response.get("remark"):
+            logger.warning(f"Overpass remarked: {remark!r}")
+        for el in response.get("elements", []):
+            key = (el["type"], el["id"])
+            # Copies from other tiles or mirrors can differ at an extract's edge: the copy
+            # with the fewest incomplete ring ways that still converts wins, the first on
+            # a tie.
+            incomplete = _incomplete_ways(el)
+            best = self._best.get(key)
+            if best is not None and best[0] <= incomplete:
+                continue
+            if (feature := _element_to_feature(el)) is not None:
+                self._best[key] = (incomplete, feature)
+            else:
+                self._best.setdefault(key, None)
+
+    def collection(self) -> dict[str, Any]:
+        """Return the merged GeoJSON FeatureCollection dict."""
+        features = [best[1] for best in self._best.values() if best is not None]
+        return {"type": "FeatureCollection", "features": features}
+
+
 def elements_to_features(responses: list[dict[str, Any]]) -> dict[str, Any]:
     """Convert Overpass responses into a GeoJSON FeatureCollection dict.
 
-    Elements are deduplicated by ``(type, id)`` across all responses - so
-    the same way appearing in two tile responses is emitted once.  Any
-    ``remark`` field present in a response is surfaced via the logger.
-    Orphan member nodes (nodes without tags) and relations other than
-    ``type=multipolygon`` and ``type=boundary`` are silently dropped.  The returned dict is a
-    valid GeoJSON FeatureCollection:
+    Elements are deduplicated by ``(type, id)`` across all responses (see
+    :class:`FeatureMerger`).  Any ``remark`` field present in a response is surfaced via
+    the logger.  Orphan member nodes (nodes without tags) and relations other than
+    ``type=multipolygon`` and ``type=boundary`` are silently dropped.  The returned dict
+    is a valid GeoJSON FeatureCollection:
 
     >>> fc = elements_to_features(responses)
     >>> import geopandas as gpd
     >>> gdf = gpd.GeoDataFrame.from_features(fc["features"], crs="EPSG:4326")
     """
-    first: dict[tuple[str, int], dict[str, Any]] = {}
-    extra: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    merger = FeatureMerger()
     for resp in responses:
-        if remark := resp.get("remark"):
-            logger.warning(f"Overpass remarked: {remark!r}")
-        for el in resp.get("elements", []):
-            key = (el["type"], el["id"])
-            if key in first:
-                extra.setdefault(key, []).append(el)
-            else:
-                first[key] = el
-
-    features: list[dict[str, Any]] = []
-    for key, el in first.items():
-        # Copies from other tiles or mirrors can differ at an extract's edge: the copy
-        # with the fewest incomplete ring ways that still converts wins.
-        ranked = sorted([el, *extra[key]], key=_incomplete_ways) if key in extra else [el]
-        if (f := next(filter(None, map(_element_to_feature, ranked)), None)) is not None:
-            features.append(f)
-    return {"type": "FeatureCollection", "features": features}
+        merger.add(resp)
+    return merger.collection()

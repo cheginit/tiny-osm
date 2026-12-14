@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from tiny_osm import _cache
-from tiny_osm._geojson import elements_to_features
+from tiny_osm._geojson import FeatureMerger
 from tiny_osm._query import build_overpass_query, overpass_date, subdivide_bbox, validate_bbox
 from tiny_osm._transport import fetch_one_query, resolve_servers
 from tiny_osm.exceptions import OverpassError
@@ -146,7 +146,7 @@ def fetch(
         for f in filters
     ]
 
-    responses = []
+    merger = FeatureMerger()
     for query in queries:
         cache_key = _cache.key(servers, query)
         data = None if cache is None else _cache.load(cache, cache_key)
@@ -159,6 +159,6 @@ def fetch(
                 ) from exc
             if cache is not None:
                 _cache.save(cache, cache_key, data)
-        responses.append(data)
+        merger.add(data)
 
-    return elements_to_features(responses)
+    return merger.collection()
