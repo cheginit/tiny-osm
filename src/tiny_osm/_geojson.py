@@ -30,7 +30,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from itertools import pairwise, takewhile
 from math import atan2, floor, isqrt
-from typing import TYPE_CHECKING, Any, TypeGuard, cast
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -106,18 +106,18 @@ def _is_area(tags: dict[str, str]) -> bool:
     return False
 
 
-def _is_point(p: object) -> TypeGuard[dict[str, Any]]:
+_NUMBERS = (int, float)
+
+
+def _is_point(p: Any) -> TypeGuard[dict[str, Any]]:
     """Return ``True`` for a node location inside WGS84's range; NaN fails both tests."""
-    if not isinstance(p, dict):
+    try:
+        lon, lat = p["lon"], p["lat"]
+    except (TypeError, KeyError):
         return False
-    lon, lat = cast("dict[str, object]", p).get("lon"), cast("dict[str, object]", p).get("lat")
+    # type() keeps out booleans and every non-number before the range test.
     return (
-        isinstance(lon, int | float)
-        and isinstance(lat, int | float)
-        and not isinstance(lon, bool)
-        and not isinstance(lat, bool)
-        and -180 <= lon <= 180
-        and -90 <= lat <= 90
+        type(lon) in _NUMBERS and type(lat) in _NUMBERS and -180 <= lon <= 180 and -90 <= lat <= 90
     )
 
 
