@@ -960,3 +960,20 @@ def test_flat_hole_on_a_cut_shell_edge_keeps_the_shell():
     assert feat is not None
     (ring,) = feat["geometry"]["coordinates"]
     assert _signed_area(ring) == 12
+
+
+def test_hole_on_a_dense_edge_beside_a_long_sloping_edge_cuts_fast():
+    """The closing edge of this triangle spans the whole dense base in x."""
+    import time
+
+    bottom = [(i / 8000, 0.0) for i in range(8001)]
+    on_edge = bottom[2000:6001]
+    hole = [*on_edge, (0.75, 0.1), (0.25, 0.1), on_edge[0]]
+    members = [_member("outer", [*bottom, (1, 1), (0, 0)]), _member("inner", hole, ref=1)]
+    start = time.perf_counter()
+    feature = _relation_to_feature(
+        {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
+    )
+    assert time.perf_counter() - start < 1.0
+    assert feature is not None
+    assert len(feature["geometry"]["coordinates"]) == 1
