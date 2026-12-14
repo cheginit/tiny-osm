@@ -49,7 +49,7 @@ _SLOT_WAIT_MAX = _STATUS_POLL_PAUSE * _STATUS_POLL_MAX  # longest sleep for an a
 # reused across ``fetch`` calls for the lifetime of the process.
 _TIMEOUT = httpx2.Timeout(_CLIENT_TIMEOUT)
 _CLIENTS: dict[str, httpx2.Client] = {}
-_COOLDOWN_UNTIL: dict[str, float] = {}  # mirror -> time.monotonic() when it may be queried
+_COOLDOWN_UNTIL: dict[str, float] = {}  # server -> time.monotonic() when it may be queried
 
 
 def _client(mirror: str) -> httpx2.Client:
@@ -173,6 +173,12 @@ def _parse_status(text: str) -> tuple[str, float]:
     return ("poll", 0.0) if first == "Currently" else ("done", 0.0)
 
 
+def _server(mirror: str) -> str:
+    """The server *mirror* runs on, which a 429 is about: its scheme, host, and port."""
+    url = httpx2.URL(mirror)
+    return f"{url.scheme}://{url.raw_host.decode('ascii')}:{url.port or ''}"
+
+
 def _send(mirror: str, method: str, url: str, **kwargs: Any) -> httpx2.Response:
     """Send a request to *mirror* and read its answer, raising for an error status.
 
@@ -189,7 +195,7 @@ def _note_failure(mirror: str, exc: httpx2.HTTPError, refused: set[str]) -> None
     """Hold *mirror* back for ``_RATE_LIMIT_COOLDOWN`` s after a 429; add it to *refused* after a 403 or 406."""
     if isinstance(exc, httpx2.HTTPStatusError):
         if exc.response.status_code == 429:
-            _COOLDOWN_UNTIL[mirror] = time.monotonic() + _RATE_LIMIT_COOLDOWN
+            _COOLDOWN_UNTIL[_server(mirror)] = time.monotonic() + _RATE_LIMIT_COOLDOWN
         elif exc.response.status_code in (403, 406):
             refused.add(mirror)
 
@@ -276,7 +282,7 @@ def _read_answer(resp: httpx2.Response) -> tuple[Any, str | None]:
 
 def _cooldown_left(mirror: str) -> float:
     """Seconds until *mirror* may be queried after a 429; zero or less when it may now."""
-    return _COOLDOWN_UNTIL.get(mirror, 0.0) - time.monotonic()
+    return _COOLDOWN_UNTIL.get(_server(mirror), 0.0) - time.monotonic()
 
 
 def _wait_for_cooldown(mirror: str, pending: list[str]) -> bool:

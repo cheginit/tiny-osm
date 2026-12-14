@@ -48,7 +48,7 @@ One-line summaries of the decisions any code change can break. The IDs point int
     that is not JSON, or JSON that reports a runtime error or a ban moves to the next
     mirror; a round where every mirror fails waits 55 s, for at most three rounds (D-06,
     D-13).
-- A mirror that answered 429, from `/interpreter` or `/status`, gets no query for 30 s
+- A server that answered 429, from `/interpreter` or `/status`, gets no query for 30 s
     (D-07).
 - Every request carries the `tiny-osm` User-Agent and Referer (D-08).
 - The `tiny_osm` logger does not propagate to the root logger (D-09).
