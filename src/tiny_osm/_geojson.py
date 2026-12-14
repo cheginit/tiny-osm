@@ -28,7 +28,7 @@ Geometry rules
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from functools import cmp_to_key, partial
 from heapq import heappop, heappush
 from itertools import pairwise, takewhile
@@ -293,44 +293,6 @@ def _split_at_repeats(ring: _Ring) -> list[_Ring]:
     return loops
 
 
-class _OpenWays:
-    """Open ways not yet stitched, indexed by endpoint and kept in input order."""
-
-    def __init__(self, ways: list[_Ring]) -> None:
-        self.ways = ways
-        self.alive = [True] * len(ways)
-        self.first = 0
-        # Ids run last to first, so stitched ways pop off the end.
-        self.at: dict[_Point, list[int]] = defaultdict(list)
-        self.between: dict[tuple[_Point, _Point], list[int]] = defaultdict(list)
-        for i in reversed(range(len(ways))):
-            a, b = ways[i][0], ways[i][-1]
-            self.at[a].append(i)
-            self.at[b].append(i)
-            self.between[min(a, b), max(a, b)].append(i)
-
-    def pop_first(self) -> _Ring | None:
-        while self.first < len(self.ways) and not self.alive[self.first]:
-            self.first += 1
-        return None if self.first == len(self.ways) else self.take(self.first)
-
-    def take(self, i: int) -> _Ring:
-        self.alive[i] = False
-        return self.ways[i]
-
-    def _first_alive(self, ids: list[int] | None) -> int | None:
-        while ids and not self.alive[ids[-1]]:
-            ids.pop()
-        return ids[-1] if ids else None
-
-    def next_for(self, h: _Point, t: _Point) -> int | None:
-        """The way to join: one that closes the chain, else one at its tail, else its head."""
-        for ids in (self.between.get((min(h, t), max(h, t))), self.at.get(t), self.at.get(h)):
-            if (i := self._first_alive(ids)) is not None:
-                return i
-        return None
-
-
 def _loops(chain: _Ring) -> list[_Ring]:
     """Split closed *chain* at repeated vertices."""
     return [ring for ring in _split_at_repeats(chain) if _is_closed(ring)]
@@ -442,55 +404,122 @@ def _bridges(paths: list[_Ring]) -> set[int]:
     return bridges
 
 
-def _without_bridges(ways: list[_Ring], relation_id: int, role: str) -> list[_Ring]:
-    """*ways*, or when some of their edges lie on no cycle, the paths and cycles of the rest."""
-    paths, cycles = _paths(ways)
-    if not (bridges := _bridges(paths)):
-        return ways
-    logger.debug(f"relation {relation_id}: dropped {len(bridges)} {role} paths on no ring")
-    return [*(path for k, path in enumerate(paths) if k not in bridges), *cycles]
+def _turn(o: _Point, a: _Point, b: _Point) -> int:
+    """Twice the signed area of *o*, *a*, *b*: positive when *b* lies left of the line *o*-*a*."""
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _from_lowest(cycle: _Ring) -> _Ring:
+    """Closed *cycle*, which repeats no vertex, from its lowest vertex, counterclockwise there."""
+    i = cycle.index(min(cycle))
+    ring = [*cycle[i:-1], *cycle[:i], cycle[i]]
+    # Every other vertex lies right of the lowest, so the first edge turns least left.
+    return ring[::-1] if _turn(ring[0], ring[1], ring[-2]) < 0 else ring
+
+
+def _angle_key(p: _Point) -> Callable[[_Point], Any]:
+    """A sort key that orders points counterclockwise around *p*, from the angle -pi."""
+    px, py = p
+
+    def compare(a: _Point, b: _Point) -> int:
+        ax, ay, bx, by = a[0] - px, a[1] - py, b[0] - px, b[1] - py
+        # Angles in (-pi, 0] come before angles in (0, pi].
+        if (low := ay < 0 or (ay == 0 and ax > 0)) != (by < 0 or (by == 0 and bx > 0)):
+            return -1 if low else 1
+        cross = ax * by - ay * bx
+        return (cross < 0) - (cross > 0)
+
+    return cmp_to_key(compare)
+
+
+class _Walks:
+    """Paths between junctions, walked into rings where only the geometry picks each turn.
+
+    A walk starts at the lowest junction with an unused path, on the first of those
+    counterclockwise from the angle -pi, and at each junction takes the unused path that
+    turns furthest right.  A walk stuck at its tail goes on from its head.  It splits where
+    it passes a vertex twice; an open walk keeps those loops, and the rest is dropped.
+    """
+
+    def __init__(self, paths: list[_Ring]) -> None:
+        self.paths = paths
+        # End 2k leaves path k at its start and 2k + 1 at its end; slots hold them by junction.
+        self.at: dict[_Point, list[int]] = defaultdict(list)
+        for k, path in enumerate(paths):
+            self.at[path[0]].append(2 * k)
+            self.at[path[-1]].append(2 * k + 1)
+        self.slots: list[int] = []
+        self.slot = [0] * (2 * len(paths))
+        # Each slot points at the slot clockwise of it, or past it to one not yet used.
+        self.before: list[int] = []
+        for p, ends in self.at.items():
+            key = _angle_key(p)
+            ends.sort(key=lambda e: key(paths[e >> 1][1] if e % 2 == 0 else paths[e >> 1][-2]))
+            n = len(self.slots)
+            self.before += [n + len(ends) - 1, *range(n, n + len(ends) - 1)]
+            for e in ends:
+                self.slot[e] = len(self.slots)
+                self.slots.append(e)
+        self.used = [False] * len(self.slots)
+        self.free = {p: len(ends) for p, ends in self.at.items()}
+
+    def right_of(self, e: int) -> int:
+        """The unused end nearest clockwise of end *e* at its junction."""
+        before, used = self.before, self.used
+        i = root = before[self.slot[e]]
+        while used[root]:
+            root = before[root]
+        while used[i]:
+            before[i], i = root, before[i]
+        return self.slots[root]
+
+    def walk(self, e: int, stop: _Point | None) -> _Ring:
+        """The points from end *e* on, until the walk reaches *stop* or finds no unused end."""
+        pts = [self.paths[e >> 1][-(e % 2)]]
+        while True:
+            path = self.paths[e >> 1]
+            pts += path[1:] if e % 2 == 0 else path[-2::-1]
+            for end, p in ((e, pts[-len(path)]), (e ^ 1, pts[-1])):
+                self.used[self.slot[end]] = True
+                self.free[p] -= 1
+            if pts[-1] == stop or not self.free[pts[-1]]:
+                return pts
+            e = self.right_of(e ^ 1)
+
+    def rings(self, relation_id: int, role: str) -> list[_Ring]:
+        rings: list[_Ring] = []
+        for start in sorted(self.at):
+            i = self.slot[self.at[start][0]]
+            while self.free[start]:
+                while self.used[i]:
+                    i += 1
+                chain = self.walk(self.slots[i], start)
+                if chain[-1] != start and self.free[start]:
+                    chain = [*self.walk(self.right_of(self.slots[i]), None)[:0:-1], *chain]
+                rings += _loops(chain)
+                if chain[0] != chain[-1]:
+                    logger.debug(
+                        f"relation {relation_id}: dropped a {role} fragment of {len(chain)} points"
+                    )
+        return rings
 
 
 def _assemble_rings(ways: list[_Ring], relation_id: int = 0, role: str = "outer") -> list[_Ring]:
     """Stitch a list of way coordinate sequences into closed rings.
 
-    Edges that lie on no cycle, such as a spur, are logged and dropped first.  Open ways
-    are joined by shared endpoints, preferring a way that closes the chain, then one at
-    its tail, so rings that touch at a vertex stay apart.  A closed way or chain that
-    passes through a vertex twice is split there.  Fragments that cannot be closed are
-    logged and dropped.
+    The rings depend on the edges alone, not on member order, way direction, or where the
+    ways end.  Edges that lie on no cycle, such as a spur, are logged and dropped.  A cycle
+    through no junction is a ring, and the other paths are walked into rings by `_Walks`.
+    Each ring runs counterclockwise from its lowest vertex, and the rings come sorted.
     """
-    ways = _without_bridges(ways, relation_id, role)
-    closed: list[_Ring] = []
-    remaining: list[_Ring] = []
-    for way in ways:
-        if len(way) < 2:
-            continue
-        if _is_closed(way):
-            closed += _loops(way)
-        else:
-            remaining.append(way)
-
-    open_ways = _OpenWays(remaining)
-    while (first := open_ways.pop_first()) is not None:
-        chain = deque(first)
-        while chain[0] != chain[-1] and (i := open_ways.next_for(chain[0], chain[-1])) is not None:
-            way = open_ways.take(i)
-            if way[0] == chain[-1]:
-                chain.extend(way[1:])
-            elif way[-1] == chain[-1]:
-                chain.extend(reversed(way[:-1]))
-            elif way[-1] == chain[0]:
-                chain.extendleft(reversed(way[:-1]))
-            else:
-                chain.extendleft(way[1:])
-        if chain[0] == chain[-1]:
-            closed += _loops(list(chain))
-        else:
-            logger.debug(
-                f"relation {relation_id}: dropped a {role} fragment of {len(chain)} points"
-            )
-    return closed
+    paths, cycles = _paths(ways)
+    if bridges := _bridges(paths):
+        logger.debug(f"relation {relation_id}: dropped {len(bridges)} {role} paths on no ring")
+        paths, more = _paths([path for k, path in enumerate(paths) if k not in bridges])
+        cycles += more
+    # A cycle repeats no vertex, so one of four points has three distinct ones.
+    rings = [cycle for cycle in cycles if len(cycle) > 3] + _Walks(paths).rings(relation_id, role)
+    return sorted(map(_from_lowest, rings))
 
 
 def _area2(ring: _Ring) -> int:
@@ -689,11 +718,6 @@ class _Chains:
 
 _Edge = tuple[int, int]  # a ring and the index of the edge's first vertex in it
 _Segment = tuple[_Point, _Point, int, int]  # an edge not upright: left end, right end, ring, index
-
-
-def _turn(o: _Point, a: _Point, b: _Point) -> int:
-    """Twice the signed area of *o*, *a*, *b*: positive when *b* lies left of the line *o*-*a*."""
-    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 
 
 def _above(e: _Segment, t: _Segment) -> bool:
@@ -1121,17 +1145,7 @@ def _filled(state: _State) -> bool:
 
 def _by_angle(p: _Point, ends: list[_Point]) -> None:
     """Sort *ends* counterclockwise around *p*, from the angle -pi."""
-    px, py = p
-
-    def compare(a: _Point, b: _Point) -> int:
-        ax, ay, bx, by = a[0] - px, a[1] - py, b[0] - px, b[1] - py
-        # Angles in (-pi, 0] come before angles in (0, pi].
-        if (low := ay < 0 or (ay == 0 and ax > 0)) != (by < 0 or (by == 0 and bx > 0)):
-            return -1 if low else 1
-        cross = ax * by - ay * bx
-        return (cross < 0) - (cross > 0)
-
-    ends.sort(key=cmp_to_key(compare))
+    ends.sort(key=_angle_key(p))
 
 
 class _Graph:
