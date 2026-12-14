@@ -24,7 +24,7 @@ __all__ = ["OSMFilters", "fetch"]
 class OSMFilters:
     """Predefined Overpass QL tag-filter strings for :func:`fetch`.
 
-    Each attribute is a valid ``osm_filter`` value — either a single string
+    Each attribute is a valid ``osm_filter`` value: either a single string
     or a tuple of strings (which :func:`fetch` issues as separate queries
     and merges into one FeatureCollection).  Any other Overpass QL tag-filter
     string works too.
@@ -94,16 +94,17 @@ def fetch(
         servers.
     cache_dir : str or path-like, optional
         Directory that keeps each query's answer, so a repeated query to the
-        same servers skips them; a different ``servers`` list fetches again.  Defaults to the ``TINY_OSM_CACHE_DIR`` environment variable
-        when it is set, otherwise no cache.  Entries never expire: pair the
+        same servers skips them; a different ``servers`` list fetches again.
+        Defaults to the ``TINY_OSM_CACHE_DIR`` environment variable when it is
+        set, otherwise no cache.  Entries never expire: pair the
         cache with ``date`` for answers that cannot go stale, or delete the
         directory to refresh it.
 
     Returns
     -------
     dict[str, Any]
-        A GeoJSON FeatureCollection dict — ``{"type": "FeatureCollection",
-        "features": [...]}`` — where every feature has an ``osm_type`` and
+        A GeoJSON FeatureCollection dict, ``{"type": "FeatureCollection",
+        "features": [...]}``, where every feature has an ``osm_type`` and
         ``osm_id`` in its ``properties`` alongside the OSM tags.
 
     Raises
