@@ -479,6 +479,90 @@ def _cut_shared_edges(
     return None if nested else rings
 
 
+def _merge_group(group: list[_Ring]) -> list[_Ring] | None:
+    """Union of edge-sharing rings, or ``None`` if they overlap or enclose a gap."""
+    directed: dict[tuple[tuple[float, float], tuple[float, float]], _Ring] = {}
+    for ring in group:
+        for a, b in pairwise(ring if _signed_area(ring) > 0 else ring[::-1]):
+            key = (_endpoint(a), _endpoint(b))
+            if key in directed:
+                return None  # counterclockwise rings run a shared edge one way only if they overlap
+            directed[key] = [a, b]
+    segments = [seg for (a, b), seg in directed.items() if (b, a) not in directed]
+    rings, nested = _assemble_rings(segments)
+    if (
+        nested
+        or sum(len(r) - 1 for r in rings) != len(segments)
+        or any(_ring_holds(a, b) for a in rings for b in rings if a is not b)
+    ):
+        return None
+    return rings
+
+
+def _vertices_on_others(rings: list[_Ring]) -> dict[int, list[list[float]]]:
+    """For each ring that touches another, the other rings' vertices on its edges."""
+    boxes = [
+        (min(p[0] for p in r), max(p[0] for p in r), min(p[1] for p in r), max(p[1] for p in r))
+        for r in rings
+    ]
+    edges: dict[int, _Edges] = {}
+    on: dict[int, dict[tuple[float, float], list[float]]] = {}
+    active: list[int] = []
+    for i in sorted(range(len(rings)), key=lambda i: boxes[i][0]):
+        x0, _, y0, y1 = boxes[i]
+        active = [j for j in active if boxes[j][1] >= x0]
+        for j in (j for j in active if boxes[j][2] <= y1 and y0 <= boxes[j][3]):
+            for a, b in ((i, j), (j, i)):
+                bx0, bx1, by0, by1 = boxes[a]
+                near = [p for p in rings[b][:-1] if bx0 <= p[0] <= bx1 and by0 <= p[1] <= by1]
+                if near and a not in edges:
+                    edges[a] = _Edges(rings[a])
+                if touching := {_endpoint(p): p for p in near if edges[a].touches(p)}:
+                    on.setdefault(a, {}).update(touching)
+                    on.setdefault(b, {})
+        active.append(i)
+    return {i: list(points.values()) for i, points in on.items()}
+
+
+def _edge_groups(rings: dict[int, _Ring]) -> list[list[int]]:
+    """Groups of two or more *rings* linked by shared edges, by ascending index."""
+    owner: dict[frozenset[tuple[float, float]], int] = {}
+    links: dict[int, set[int]] = defaultdict(set)
+    for i, ring in rings.items():
+        for a, b in pairwise(ring):
+            if (j := owner.setdefault(_edge(a, b), i)) != i:
+                links[i].add(j)
+                links[j].add(i)
+    groups: list[list[int]] = []
+    seen: set[int] = set()
+    for i in sorted(links):
+        if i not in seen:
+            seen.add(i)
+            group, stack = [i], [i]
+            while stack:
+                for j in links[stack.pop()] - seen:
+                    seen.add(j)
+                    group.append(j)
+                    stack.append(j)
+            groups.append(sorted(group))
+    return groups
+
+
+def _merge_adjacent(rings: list[_Ring]) -> list[_Ring]:
+    """*rings* with those that share an edge merged, since holes may touch only at points.
+
+    Each ring first gains the vertices of the others that lie on its edges, so a shared
+    stretch cancels however the ways split it.
+    """
+    refined = {i: _with_vertices(rings[i], pts) for i, pts in _vertices_on_others(rings).items()}
+    merged: dict[int, list[_Ring]] = {}
+    for group in _edge_groups(refined):
+        if (union := _merge_group([refined[i] for i in group])) is not None:
+            merged |= {key: [] for key in group}
+            merged[group[0]] = union
+    return [ring for i, r in enumerate(rings) for ring in merged.get(i, [r])]
+
+
 def _build_polygons(
     outer_rings: list[list[list[float]]], inner_rings: list[list[list[float]]], relation_id: int
 ) -> list[list[list[list[float]]]]:
@@ -486,6 +570,7 @@ def _build_polygons(
     # Smallest shell first, so a hole goes to the innermost shell around it (a pond on
     # an island in a lake). An island whose shell is the lake's hole holds no vertex of
     # that hole strictly inside, so the hole passes on to the lake.
+    inner_rings = _merge_adjacent(inner_rings)
     outers = sorted(outer_rings, key=_ring_area)
     edges = [_Edges(ring) for ring in outers] if inner_rings else []
     placed: list[tuple[list[list[float]], int | None]] = []
