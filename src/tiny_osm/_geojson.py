@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict, deque
+from fractions import Fraction
 from itertools import pairwise, takewhile
 from math import atan2, floor
 from typing import TYPE_CHECKING, Any, TypeGuard
@@ -512,15 +513,21 @@ _RingEdge = tuple[int, int, list[float], list[float]]
 def _crossing(
     p1: list[float], p2: list[float], q1: list[float], q2: list[float]
 ) -> list[float] | None:
-    """The point where segments *p1*-*p2* and *q1*-*q2* properly cross, if they do."""
+    """The point where segments *p1*-*p2* and *q1*-*q2* properly cross, if they do.
+
+    The point is the lines' exact crossing, rounded, so edges on one line that cross one
+    edge put the same point on it.
+    """
     ux, uy, vx, vy = p2[0] - p1[0], p2[1] - p1[1], q2[0] - q1[0], q2[1] - q1[1]
     c1 = ux * (q1[1] - p1[1]) - uy * (q1[0] - p1[0])
     c2 = ux * (q2[1] - p1[1]) - uy * (q2[0] - p1[0])
     c3 = vx * (p1[1] - q1[1]) - vy * (p1[0] - q1[0])
     c4 = vx * (p2[1] - q1[1]) - vy * (p2[0] - q1[0])
     if (c1 < 0 < c2 or c2 < 0 < c1) and (c3 < 0 < c4 or c4 < 0 < c3):
-        t = c3 / (c3 - c4)
-        return [p1[0] + t * ux, p1[1] + t * uy]
+        (ax, ay), (bx, by), (cx, cy), (dx, dy) = (map(Fraction, p) for p in (p1, p2, q1, q2))
+        ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
+        t = (vx * (cy - ay) - vy * (cx - ax)) / (vx * uy - vy * ux)
+        return [float(ax + t * ux), float(ay + t * uy)]
     return None
 
 
