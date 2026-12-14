@@ -29,9 +29,12 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict, deque
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from math import atan2, floor
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 from tiny_osm._logging import logger
 
@@ -433,6 +436,34 @@ def _ring_box(ring: _Ring) -> _Box:
     return min(xs), max(xs), min(ys), max(ys)
 
 
+class _Spans:
+    """A centered interval tree over spans ``(lo, hi, item)``, for the items whose span holds x."""
+
+    def __init__(self, spans: list[tuple[float, float, int]]) -> None:
+        ends = sorted(x for lo, hi, _ in spans for x in (lo, hi))
+        self.center = ends[len(ends) // 2] if ends else 0.0
+        mid = [s for s in spans if s[0] <= self.center <= s[1]]
+        self.by_lo = sorted(mid)
+        self.by_hi = sorted(mid, key=lambda s: s[1], reverse=True)
+        left = [s for s in spans if s[1] < self.center]
+        right = [s for s in spans if s[0] > self.center]
+        self.left = _Spans(left) if left else None
+        self.right = _Spans(right) if right else None
+
+    def holding(self, x: float) -> Iterator[int]:
+        node: _Spans | None = self
+        while node is not None:
+            if x < node.center:
+                yield from (s[2] for s in takewhile(lambda s: s[0] <= x, node.by_lo))
+                node = node.left
+            elif x > node.center:
+                yield from (s[2] for s in takewhile(lambda s: s[1] >= x, node.by_hi))
+                node = node.right
+            else:
+                yield from (s[2] for s in node.by_lo)
+                node = None
+
+
 class _Chains:
     """A ring cut into chains monotone in both x and y, so a chain's ends bound its box.
 
@@ -456,12 +487,17 @@ class _Chains:
                 self._add(ring, start, k, rising=kind[0])
                 kind, start = (x1 > x0, y1 > y0), k
         self._add(ring, start, len(ring) - 1, rising=kind[0])
+        self.spans: _Spans | None = None
 
     def contains(self, point: list[float]) -> bool:
         """Ray-casting point-in-ring test, for a point off the ring."""
+        if self.spans is None:
+            spans = [(c[0][0][0], c[0][-1][0], i) for i, c in enumerate(self.chains)]
+            self.spans = _Spans([s for s in spans if s[0] < s[1]])  # vertical ones never count
         x, y = point[0], point[1]
         inside = False
-        for pts, _, _ in self.chains:
+        for i in self.spans.holding(x):
+            pts = self.chains[i][0]
             if pts[0][0] <= x < pts[-1][0]:
                 k = bisect_right(pts, x, key=lambda p: p[0]) - 1
                 (x0, y0), (x1, y1) = pts[k], pts[k + 1]

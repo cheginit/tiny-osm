@@ -1134,3 +1134,25 @@ def test_small_holes_beside_a_dense_shell_edge_place_in_linear_time():
         return elapsed
 
     _grows_linearly(run, 8000)
+
+
+def test_holes_inside_a_jagged_shell_place_in_linear_time():
+    """8,000 holes over a zigzag base of 8,000 edges, each edge its own chain, stay linear."""
+
+    def run(n: int) -> float:
+        s = 1e-4
+        shell = [
+            *[(i * s, (i % 2) * s) for i in range(n + 1)],
+            (n * s, 1.0),
+            (0.0, 1.0),
+            (0.0, 0.0),
+        ]
+        holes = [
+            [(x0, 0.3), (x0 + s / 2, 0.3), (x0 + s / 2, 0.4), (x0, 0.4), (x0, 0.3)]
+            for x0 in (i * s for i in range(1, n))
+        ]
+        polygons, elapsed = _timed([shell], holes)
+        assert len(polygons[0]) == n
+        return elapsed
+
+    _grows_linearly(run, 8000)
