@@ -371,3 +371,40 @@ def test_hole_inscribed_in_its_shell_splits_it_at_each_contact(seed):
             _signed_area([list(p) for p in hole])
         )
         assert got.area == pytest.approx(expected, rel=1e-9)
+
+
+_NOTCHED = _close([(0, 0), (4, 0), (4, 6), (2.5, 6), (2.5, 2), (1.5, 2), (1.5, 6), (0, 6)])
+
+
+def _notch_fill(other: _Coords, hole: _Coords) -> tuple[Any, Any]:
+    """The fill of a shell, a second shell in its notch, and a hole crossing both, and its area."""
+    feature = _relation_to_feature(
+        _relation([("outer", _NOTCHED), ("outer", other), ("inner", hole)])
+    )
+    assert feature is not None
+    expected = Polygon(_NOTCHED).union(Polygon(other)).difference(Polygon(hole))
+    return shape(feature["geometry"]), expected
+
+
+@pytest.mark.parametrize(
+    ("other", "hole", "area"),
+    [
+        (_box(1.5, 2.1, 2, 5.9), _box(0.25, 3.6, 3.75, 5), 17.7),
+        (_box(1.5, 2.4, 2, 4.8), _box(0.25, 3.4, 3.75, 3.9), 19.7),
+    ],
+)
+def test_edges_on_one_line_cross_another_edge_at_one_point(other, hole, area):
+    got, expected = _notch_fill(other, hole)
+    assert got.is_valid, shapely.is_valid_reason(got)
+    assert got.area == pytest.approx(area)
+    assert got.symmetric_difference(expected).area <= 1e-9
+
+
+def test_edges_on_one_line_cross_another_edge_at_one_point_in_a_sweep():
+    rng = random.Random(123)
+    for _ in range(5000):
+        a, b = sorted(v / 10 for v in rng.sample(range(21, 60), 2))
+        y, z = sorted(v / 10 for v in rng.sample(range(21, 60), 2))
+        got, expected = _notch_fill(_box(1.5, a, 2, b), _box(0.25, y, 3.75, z))
+        assert got.is_valid, shapely.is_valid_reason(got)
+        assert got.area == pytest.approx(expected.area, abs=1e-9)
