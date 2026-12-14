@@ -20,6 +20,7 @@ from tiny_osm._transport import (
     fetch_one_query,
     resolve_servers,
 )
+from tiny_osm.exceptions import ValidationError
 
 _MIRROR = "https://overpass-api.de/api/interpreter"
 
@@ -27,6 +28,12 @@ _MIRROR = "https://overpass-api.de/api/interpreter"
 def test_fragment_is_dropped_and_query_kept():
     servers = [f"{_MIRROR}#a", f"{_MIRROR}#b", f"{_MIRROR}?x=1#c"]
     assert resolve_servers(servers) == [_MIRROR, f"{_MIRROR}?x=1"]
+
+
+@pytest.mark.parametrize("port", [0, 65536])
+def test_out_of_range_port_raises(port):
+    with pytest.raises(ValidationError, match="http or https"):
+        resolve_servers([f"https://overpass.example.org:{port}/api/interpreter"])
 
 
 def _mock_status(text: str) -> MagicMock:
