@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from itertools import pairwise
+from itertools import pairwise, permutations
 
 import pytest
 
@@ -977,3 +977,22 @@ def test_hole_on_a_dense_edge_beside_a_long_sloping_edge_cuts_fast():
     assert time.perf_counter() - start < 1.0
     assert feature is not None
     assert len(feature["geometry"]["coordinates"]) == 1
+
+
+@pytest.mark.parametrize("order", list(permutations(range(4))))
+def test_holes_merge_only_with_holes_of_their_own_shell(order):
+    left = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)], ref=1)
+    right = _member("outer", [(4, 0), (8, 0), (8, 4), (4, 4), (4, 0)], ref=2)
+    holes = [
+        [(2, 1), (3, 1), (3, 3), (2, 3), (2, 1)],
+        [(4, 0), (4, 4), (3, 3), (3, 1), (4, 0)],  # on the left shell's edge, beside the first
+        [(4, 0), (5, 1), (5, 3), (4, 4), (4, 0)],  # on the right shell's edge, beside the last
+        [(5, 1), (6, 1), (6, 3), (5, 3), (5, 1)],
+    ]
+    inners = [_member("inner", holes[i], ref=3 + i) for i in order]
+    rel = {"type": "relation", "id": 20, "tags": {"type": "multipolygon"}}
+    feat = _relation_to_feature({**rel, "members": [left, right, *inners]})
+    assert feat is not None
+    polygons = feat["geometry"]["coordinates"]
+    assert [len(p) for p in polygons] == [1, 1]
+    assert [_signed_area(p[0]) for p in polygons] == [11, 11]

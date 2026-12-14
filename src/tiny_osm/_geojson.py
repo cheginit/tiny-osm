@@ -613,13 +613,13 @@ def _vertices_on_others(rings: list[_Ring], keys: list[int | None]) -> dict[int,
     return {i: list(points.values()) for i, points in on.items()}
 
 
-def _edge_groups(rings: dict[int, _Ring]) -> list[list[int]]:
-    """Groups of two or more *rings* linked by shared edges, by ascending index."""
-    owner: dict[frozenset[tuple[float, float]], int] = {}
+def _edge_groups(rings: dict[int, _Ring], keys: list[int | None]) -> list[list[int]]:
+    """Groups of two or more *rings* of one key linked by shared edges, by ascending index."""
+    owner: dict[tuple[int | None, frozenset[tuple[float, float]]], int] = {}
     links: dict[int, set[int]] = defaultdict(set)
     for i, ring in rings.items():
         for a, b in pairwise(ring):
-            if (j := owner.setdefault(_edge(a, b), i)) != i:
+            if (j := owner.setdefault((keys[i], _edge(a, b)), i)) != i:
                 links[i].add(j)
                 links[j].add(i)
     groups: list[list[int]] = []
@@ -649,7 +649,7 @@ def _merge_adjacent(
         i: _with_vertices(holes[i], pts) for i, pts in _vertices_on_others(holes, holders).items()
     }
     merged: dict[int, list[_Ring]] = {}
-    for group in _edge_groups(refined):
+    for group in _edge_groups(refined, holders):
         shell = shells[holders[group[0]] or 0]
         union = _merge_group([refined[i] for i in group])
         # A union that fills its shell would leave the shell unplaced, so keep the holes apart.
