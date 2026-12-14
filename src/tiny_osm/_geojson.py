@@ -516,6 +516,14 @@ class _Chains:
 _RingEdge = tuple[int, int, list[float], list[float]]
 
 
+def _side(a: float, b: float) -> int:
+    """The sign of ``a - b``, or 0 when rounding in the products *a* and *b* could flip it."""
+    c = a - b
+    if abs(c) <= (abs(a) + abs(b)) * 2**-50:
+        return 0
+    return 1 if c > 0 else -1
+
+
 def _crossing(
     p1: list[float], p2: list[float], q1: list[float], q2: list[float]
 ) -> list[float] | None:
@@ -525,12 +533,12 @@ def _crossing(
     edge put the same point on it.
     """
     ux, uy, vx, vy = p2[0] - p1[0], p2[1] - p1[1], q2[0] - q1[0], q2[1] - q1[1]
-    c1 = ux * (q1[1] - p1[1]) - uy * (q1[0] - p1[0])
-    c2 = ux * (q2[1] - p1[1]) - uy * (q2[0] - p1[0])
-    c3 = vx * (p1[1] - q1[1]) - vy * (p1[0] - q1[0])
-    c4 = vx * (p2[1] - q1[1]) - vy * (p2[0] - q1[0])
-    if (c1 < 0 < c2 or c2 < 0 < c1) and (c3 < 0 < c4 or c4 < 0 < c3):
-        # The float tests can call nearly parallel segments crossing; exact ones decide.
+    s1 = _side(ux * (q1[1] - p1[1]), uy * (q1[0] - p1[0]))
+    s2 = _side(ux * (q2[1] - p1[1]), uy * (q2[0] - p1[0]))
+    s3 = _side(vx * (p1[1] - q1[1]), vy * (p1[0] - q1[0]))
+    s4 = _side(vx * (p2[1] - q1[1]), vy * (p2[0] - q1[0]))
+    if s1 * s2 <= 0 and s3 * s4 <= 0:
+        # The float sides rule out only sure misses; exact arithmetic decides the rest.
         (ax, ay), (bx, by), (cx, cy), (dx, dy) = (map(Fraction, p) for p in (p1, p2, q1, q2))
         ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
         if den := vx * uy - vy * ux:
