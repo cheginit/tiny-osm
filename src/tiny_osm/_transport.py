@@ -303,6 +303,9 @@ def fetch_one_query(query: str, servers: Sequence[str]) -> dict[str, Any]:  # no
             else:
                 data, detail = _read_answer(resp)
                 if detail is None:
+                    # last_exc's traceback holds this frame, and with it every answer
+                    # read so far, until the garbage collector finds the cycle.
+                    last_exc = None
                     return data
                 last_exc = RuntimeError(detail)
                 logger.warning(f"Error answer from {mirror!r}: {detail}; trying next mirror…")
