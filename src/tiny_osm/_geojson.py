@@ -1188,70 +1188,40 @@ class _EvenOdd:
             partners[j].append(i)
         return partners
 
-    def _joins(self, mask: list[bool]) -> list[Sequence[int]]:
-        """Rings in *mask* that touch: pairs, and the rings through each shared vertex."""
-        joins: list[Sequence[int]] = [(a, b) for a, b in self.contacts.links if mask[a] and mask[b]]
-        for rs in self.contacts.meets.values():
-            ms = [r for r in rs if mask[r]]
-            joins += [ms] if len(ms) > 1 else []
-        return joins
-
-    def _over(
-        self, edge: _Segment, point: _Point, state: _State, group: list[int], ccw: bool | None
-    ) -> _State:
-        """The state at *point*, right above *edge*, given the *state* outside its *group*.
-
-        *ccw* tells whether the edge's ring turns left, when it meets no other ring.
-        """
-        a, _, r, k = edge
-        if ccw is not None:
-            # The ring lies above an edge that runs right on a ring turning left.
-            return state ^ self.flip[r] if (self.rings[r][k] == a) == ccw else state
-        for h in group:
-            x0, x1, y0, y1 = self.boxes[h]
-            if x0 <= point[0] <= x1 and y0 <= point[1] <= y1 and self.chains[h].contains(point):
-                state ^= self.flip[h]
-        return state
-
     def _locate(self, members: list[int], points: list[_Point]) -> dict[_Point, _State]:
         """The state at each of *points* from the *members* rings that surround it.
 
         Each point lies off those rings, or is the lowest vertex of a group of them that
-        meet.  A sweep finds the edge right below each point.  Above an edge of a ring that
-        meets no other, the state is the state outside it, at its lowest vertex, which the
-        sweep reaches first, flipped when the ring lies above the edge.  Above an edge of a
-        group of rings, it is the state outside the group with the flips of the group's
-        rings around the point.
+        meet, where it takes the state outside the group.  A sweep keeps the state right
+        above each edge on its line, which is the state above the edge right below it,
+        flipped by the edge's ring.  That state holds along the edge until a vertex lies on
+        it, so the sweep sets it again for the edges through each vertex, from bottom to
+        top.  A point takes the state above the edge right below it.
         """
-        rings, mask = self.rings, [False] * len(self.rings)
-        for r in members:
-            mask[r] = True
-        roots = _roots(len(rings), self._joins(mask))
-        groups: dict[int, list[int]] = defaultdict(list)
+        rings, flip = self.rings, self.flip
         sweep = _Sweep()
+        vertices: dict[int, set[_Point]] = defaultdict(set)
         for r in members:
-            groups[roots[r]].append(r)
             for k, (p, q) in enumerate(pairwise(rings[r])):
+                vertices[p[0]].add(p)
                 if p[0] != q[0]:
                     sweep.add(p, q, r, k)
-        lowest = {g: min(min(rings[r]) for r in rs) for g, rs in groups.items()}
-        # Whether each ring that meets no other turns left.
-        ccw = {
-            rs[0]: _area2(rings[rs[0]]) > 0
-            for rs in groups.values()
-            if len(rs) == 1 and (rs[0], rs[0]) not in self.contacts.links
-        }
+        queries: dict[int, list[_Point]] = defaultdict(list)
+        for p in points:
+            queries[p[0]].append(p)
+        outside: _State = frozenset()
+        above: dict[_Edge, _State] = {}
         states: dict[_Point, _State] = {}
-        queries = sorted({*points, *lowest.values()})
-        q = 0
-        for x in sorted({*sweep.starts, *sweep.ends, *(p[0] for p in queries)}):
+        for x in sorted(vertices.keys() | queries.keys()):
             sweep.advance(x)
-            while q < len(queries) and queries[q][0] == x:
-                p, q = queries[q], q + 1
-                states[p] = frozenset()
-                if (edge := sweep.around(p)[0]) is not None:
-                    g = roots[edge[2]]
-                    states[p] = self._over(edge, p, states[lowest[g]], groups[g], ccw.get(edge[2]))
+            for v in sorted(vertices.get(x, ())):
+                below, through = sweep.around(v)
+                state = outside if below is None else above[below[2], below[3]]
+                for _, _, r, k in through:
+                    above[r, k] = state = state ^ flip[r]
+            for p in queries.get(x, []):
+                below = sweep.around(p)[0]
+                states[p] = outside if below is None else above[below[2], below[3]]
         return states
 
     def _held(self, roots: list[int]) -> list[bool]:
@@ -1302,6 +1272,14 @@ class _EvenOdd:
         if not all(exact for *_, exact in crossings):
             self.contacts = _Contacts(n, crossings)
             self.contacts.boxed(self.chains, [r for r in range(len(rings)) if kept[r]])
+
+    def _joins(self, mask: list[bool]) -> list[Sequence[int]]:
+        """Rings in *mask* that touch: pairs, and the rings through each shared vertex."""
+        joins: list[Sequence[int]] = [(a, b) for a, b in self.contacts.links if mask[a] and mask[b]]
+        for rs in self.contacts.meets.values():
+            ms = [r for r in rs if mask[r]]
+            joins += [ms] if len(ms) > 1 else []
+        return joins
 
     def _outside(self, point: _Point, members: set[int]) -> _State:
         """The state at *point*, off every ring in *members*, from the other kept rings."""
