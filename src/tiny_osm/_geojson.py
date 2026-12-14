@@ -545,8 +545,8 @@ def _touching_boxes(boxes: list[tuple[float, float, float, float]]) -> list[tupl
     return pairs
 
 
-def _vertices_on_others(rings: list[_Ring]) -> dict[int, list[list[float]]]:
-    """For each ring that touches another, the other rings' vertices on its edges."""
+def _vertices_on_others(rings: list[_Ring], keys: list[int | None]) -> dict[int, list[list[float]]]:
+    """For each ring that touches another of the same key, the other's vertices on its edges."""
     boxes = [
         (min(p[0] for p in r), max(p[0] for p in r), min(p[1] for p in r), max(p[1] for p in r))
         for r in rings
@@ -554,6 +554,8 @@ def _vertices_on_others(rings: list[_Ring]) -> dict[int, list[list[float]]]:
     edges: dict[int, _Edges] = {}
     on: dict[int, dict[tuple[float, float], list[float]]] = {}
     for i, j in _touching_boxes(boxes) if rings else []:
+        if keys[i] is None or keys[i] != keys[j]:
+            continue
         for a, b in ((i, j), (j, i)):
             bx0, bx1, by0, by1 = boxes[a]
             near = [p for p in rings[b][:-1] if bx0 <= p[0] <= bx1 and by0 <= p[1] <= by1]
@@ -589,19 +591,26 @@ def _edge_groups(rings: dict[int, _Ring]) -> list[list[int]]:
     return groups
 
 
-def _merge_adjacent(rings: list[_Ring]) -> list[_Ring]:
-    """*rings* with those that share an edge merged, since holes may touch only at points.
+def _merge_adjacent(
+    holes: list[_Ring], holders: list[int | None], shells: list[_Edges]
+) -> list[_Ring]:
+    """*holes* with those of one shell that share an edge merged, as holes touch only at points.
 
-    Each ring first gains the vertices of the others that lie on its edges, so a shared
-    stretch cancels however the ways split it.
+    Each hole first gains the vertices of the others that lie on its edges, so a shared
+    stretch cancels however the ways split it.  *holders* gives each hole's shell index.
     """
-    refined = {i: _with_vertices(rings[i], pts) for i, pts in _vertices_on_others(rings).items()}
+    refined = {
+        i: _with_vertices(holes[i], pts) for i, pts in _vertices_on_others(holes, holders).items()
+    }
     merged: dict[int, list[_Ring]] = {}
     for group in _edge_groups(refined):
-        if (union := _merge_group([refined[i] for i in group])) is not None:
+        shell = shells[holders[group[0]] or 0]
+        union = _merge_group([refined[i] for i in group])
+        # A union that fills its shell would leave the shell unplaced, so keep the holes apart.
+        if union is not None and all(_ring_holds(shell, ring) for ring in union):
             merged |= {key: [] for key in group}
             merged[group[0]] = union
-    return [ring for i, r in enumerate(rings) for ring in merged.get(i, [r])]
+    return [ring for i, r in enumerate(holes) for ring in merged.get(i, [r])]
 
 
 def _build_polygons(
@@ -611,9 +620,11 @@ def _build_polygons(
     # Smallest shell first, so a hole goes to the innermost shell around it (a pond on
     # an island in a lake). An island whose shell is the lake's hole holds no vertex of
     # that hole strictly inside, so the hole passes on to the lake.
-    inner_rings = _merge_adjacent(inner_rings)
     outers = sorted(outer_rings, key=_ring_area)
     edges = [_Edges(ring) for ring in outers] if inner_rings else []
+    # Holes merge only within their shell: holes of two shells that share an edge stay apart.
+    holders = [None if (f := _holder(edges, inner)) is None else f[0] for inner in inner_rings]
+    inner_rings = _merge_adjacent(inner_rings, holders, edges)
     placed: list[tuple[list[list[float]], int | None]] = []
     cut = False
     for inner in inner_rings:
