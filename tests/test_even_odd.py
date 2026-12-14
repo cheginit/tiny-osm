@@ -12,14 +12,9 @@ from typing import Any
 
 import pytest
 import shapely
-from shapely.geometry import MultiPolygon, Polygon, shape
+from shapely.geometry import LinearRing, MultiPolygon, Point, Polygon, shape
 
-from tiny_osm._geojson import (
-    _assemble_rings,
-    _coords_from_geometry,
-    _relation_to_feature,
-    _signed_area,
-)
+from tiny_osm._geojson import _assemble_rings, _coords_from_geometry, _relation_to_feature
 
 _Coords = list[tuple[float, float]]
 
@@ -46,33 +41,37 @@ def _relation(members: list[tuple[str, _Coords]]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _rings_by_role(relation: dict[str, Any]) -> tuple[list[Polygon], list[Polygon]]:
+def _rings_by_role(
+    relation: dict[str, Any],
+) -> tuple[list[Polygon], list[tuple[Polygon, list[list[float]]]]]:
+    """The outer areas, and the inner areas with their rings."""
     ways: dict[str, list[list[list[float]]]] = {"outer": [], "inner": []}
     for member in relation["members"]:
         ways[member["role"] or "outer"].append(_coords_from_geometry(member["geometry"]))
-    polygons: dict[str, list[Polygon]] = {}
-    for role, role_ways in ways.items():
-        areas = [shapely.make_valid(Polygon(r)) for r in _assemble_rings(role_ways)]
-        polygons[role] = [p for p in areas if not p.is_empty]
-    return polygons["outer"], polygons["inner"]
+    rings = {role: _assemble_rings(role_ways) for role, role_ways in ways.items()}
+    outers = [shapely.make_valid(Polygon(r)) for r in rings["outer"]]
+    inners = [(shapely.make_valid(Polygon(r)), r) for r in rings["inner"]]
+    return [p for p in outers if not p.is_empty], [(p, r) for p, r in inners if not p.is_empty]
 
 
-def _holders(inners: list[Polygon], outers: list[Polygon]) -> list[list[int]]:
-    """For each inner, the outers that cover it or hold over half its area."""
-    tree = shapely.STRtree(inners)
-    hits: list[list[int]] = [[] for _ in inners]
-    for j, outer in enumerate(outers):
-        for i in tree.query(outer, predicate="covers"):
-            hits[int(i)].append(j)
-    outer_tree = shapely.STRtree(outers)
-    for i, inner in enumerate(inners):
-        if not hits[i]:
-            hits[i] = [
-                int(j)
-                for j in outer_tree.query(inner, predicate="intersects")
-                if shapely.intersection(inner, outers[int(j)]).area > 0.5 * inner.area
-            ]
-    return hits
+def _holders(inners: list[list[list[float]]], outers: list[Polygon]) -> list[list[int]]:
+    """For each inner ring, the outers that none of its vertices lies strictly outside.
+
+    A vertex within the rounding distance of an outer's boundary counts as on it.
+    """
+    tree = shapely.STRtree(outers)
+    return [
+        [
+            int(j)
+            for j in tree.query(LinearRing(ring), predicate="intersects")
+            if all(
+                outers[int(j)].covers(Point(x, y))
+                or outers[int(j)].boundary.distance(Point(x, y)) <= (abs(x) + abs(y)) * 2**-48
+                for x, y in ring
+            )
+        ]
+        for ring in inners
+    ]
 
 
 def _even_odd(polygons: list[Polygon]) -> Any:
@@ -90,7 +89,8 @@ def _reference(relation: dict[str, Any]) -> Any:
     outers, inners = _rings_by_role(relation)
     if not outers:
         return None
-    kept = [(p, h) for p, h in zip(inners, _holders(inners, outers), strict=True) if h]
+    holders = _holders([r for _, r in inners], outers)
+    kept = [(p, h) for (p, _), h in zip(inners, holders, strict=True) if h]
     fill = None
     every = outers + [p for p, _ in kept]
     if all(p.geom_type == "Polygon" and not p.interiors for p in every) and all(
@@ -126,7 +126,7 @@ def _check(relation: dict[str, Any], expected: Any) -> None:
     )
     # RFC 7946: shells counterclockwise, holes clockwise.
     assert all(
-        (_signed_area(ring) > 0) == (i == 0)
+        LinearRing(ring).is_ccw == (i == 0)
         for polygon in polygons
         for i, ring in enumerate(polygon)
     )
@@ -202,6 +202,8 @@ _REPRODUCERS = [
         1,
     ),
     ("concentric inner squares", [_square(0, 10)], [_square(1, 9), _square(3, 7)], 52),
+    ("inner with a vertex outside its outer", [_square(0, 10)], [_box(2, 2, 11, 6)], 100),
+    ("inner across the gap of a U", [_U_SHELL], [_box(0.25, 3, 3.75, 5)], 11),
     (
         "U hole and cap as open ways",
         [_square(0, 6)],
@@ -364,12 +366,10 @@ def test_hole_inscribed_in_its_shell_splits_it_at_each_contact(seed):
         geometry = feature["geometry"]
         assert geometry["type"] == "MultiPolygon"
         assert len(geometry["coordinates"]) == len(picks)
-        assert all(len(p) == 1 and _signed_area(p[0]) > 0 for p in geometry["coordinates"])
+        assert all(len(p) == 1 and LinearRing(p[0]).is_ccw for p in geometry["coordinates"])
         got = shape(geometry)
         assert got.is_valid, shapely.is_valid_reason(got)
-        expected = abs(_signed_area([list(p) for p in shell])) - abs(
-            _signed_area([list(p) for p in hole])
-        )
+        expected = Polygon(shell).area - Polygon(hole).area
         assert got.area == pytest.approx(expected, rel=1e-9)
 
 
