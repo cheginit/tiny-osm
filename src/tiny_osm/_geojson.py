@@ -213,9 +213,14 @@ def _wound(rings: list[list[list[float]]]) -> list[list[list[float]]]:
 
 def _jumps(points: Sequence[Sequence[float]], half_turn: float) -> bool:
     """Whether consecutive longitudes jump by more than *half_turn*, 180 degrees in its units."""
-    xs = [p[0] for p in points]
-    # The span test is cheaper and rules out nearly every way.
-    return max(xs) - min(xs) > half_turn and any(abs(b - a) > half_turn for a, b in pairwise(xs))
+    # The span rules out nearly every way, and a plain loop finds it fastest.
+    low = high = points[0][0]
+    for x, _ in points:
+        if x < low:
+            low = x
+        elif x > high:
+            high = x
+    return high - low > half_turn and any(abs(q[0] - p[0]) > half_turn for p, q in pairwise(points))
 
 
 def _cut_line(coords: list[list[float]]) -> list[list[list[float]]]:
@@ -1759,7 +1764,15 @@ def _cut_polygons(rings: list[_Ring], relation_id: int) -> list[list[_Ring]]:
     return _EvenOdd(outers, [], relation_id, apart=apart).polygons()
 
 
-def _way_geometry_feature(way: dict[str, Any]) -> dict[str, Any] | None:
+def _cut_way(coords: list[list[float]], way_id: int, *, area: bool) -> dict[str, Any] | None:
+    """The geometry of a way whose longitudes jump, cut at the antimeridian."""
+    if area:
+        return _polygon_geometry(_cut_polygons(_east_of_180([_grid_way(coords)]), way_id))
+    parts = _cut_line(coords)
+    return {"type": "MultiLineString", "coordinates": parts} if parts else None
+
+
+def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str, Any] | None:
     tags = way.get("tags") or {}
     geometry = way.get("geometry")
     if not geometry:
@@ -1769,35 +1782,27 @@ def _way_geometry_feature(way: dict[str, Any]) -> dict[str, Any] | None:
     if len(coords) < 2:
         return None
 
-    shape: dict[str, Any] | None = {"type": "LineString", "coordinates": coords}
-    if _is_closed(coords) and _is_area(tags):
+    area = _is_closed(coords) and _is_area(tags)
+    if _jumps(coords, 180):
+        # The cut adds coordinates that no node holds, so the feature gets no node ids.
+        shape = _cut_way(coords, way["id"], area=area)
+        return None if shape is None else _make_feature("way", way["id"], shape, tags)
+    if area:
         shape = {"type": "Polygon", "coordinates": _wound([coords])}
-        if _jumps(coords, 180):
-            shape = _polygon_geometry(_cut_polygons(_east_of_180([_grid_way(coords)]), way["id"]))
-    elif _jumps(coords, 180):
-        parts = _cut_line(coords)
-        shape = {"type": "MultiLineString", "coordinates": parts} if parts else None
-    return None if shape is None else _make_feature("way", way["id"], shape, tags)
-
-
-def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str, Any] | None:
-    feature = _way_geometry_feature(way)
+    else:
+        shape = {"type": "LineString", "coordinates": coords}
+    feature = _make_feature("way", way["id"], shape, tags)
     nodes = way.get("nodes")
     if (
-        feature is None
-        or not node_ids
+        not node_ids
         or not isinstance(nodes, list)
-        or len(nodes) != len(way["geometry"])  # pyright: ignore[reportUnknownArgumentType]
+        or len(nodes) != len(geometry)  # pyright: ignore[reportUnknownArgumentType]
         or not all(type(n) is int for n in nodes)  # pyright: ignore[reportUnknownVariableType]
     ):
         return feature
     ids: list[int] = list(nodes)  # pyright: ignore[reportUnknownArgumentType]
-    geometry = feature["geometry"]
-    coords = _coords_from_geometry(way["geometry"])
-    if _jumps(coords, 180):
-        return feature  # the cut adds coordinates that no node holds
     # Winding can reverse a Polygon's ring, and the ids follow its coordinates.
-    if geometry["type"] == "Polygon" and geometry["coordinates"][0] != coords:
+    if area and shape["coordinates"][0] != coords:
         ids.reverse()
     feature["properties"]["osm_nodes"] = ids
     return feature

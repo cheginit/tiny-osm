@@ -1777,6 +1777,31 @@ def test_relation_ring_far_from_the_antimeridian_keeps_its_place(far, area):
     assert shape(geometry).area == pytest.approx(area)
 
 
+@pytest.mark.parametrize("tags", [{}, {"natural": "water"}], ids=["line", "area"])
+def test_way_with_node_ids_reads_its_coordinates_once(monkeypatch, tags):
+    """A way with no jump pays for one pass over its points and one jump check."""
+    from tiny_osm import _geojson
+
+    calls = {"_coords_from_geometry": 0, "_jumps": 0}
+
+    def count(name: str) -> Callable:
+        original = getattr(_geojson, name)
+
+        def counted(*args):
+            calls[name] += 1
+            return original(*args)
+
+        return counted
+
+    for name in calls:
+        monkeypatch.setattr(_geojson, name, count(name))
+    way = _way((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), tags=tags)
+    feature = _way_to_feature({**way, "nodes": [1, 2, 3, 1]}, node_ids=True)
+    assert feature is not None
+    assert feature["properties"]["osm_nodes"] == [1, 2, 3, 1]
+    assert calls == {"_coords_from_geometry": 1, "_jumps": 1}
+
+
 def test_relation_split_on_the_antimeridian_keeps_its_rings():
     """OSM splits a feature at +/-180 with nodes on the meridian, which needs no cut."""
     west = [(179.9, 0.0), (180.0, 0.0), (180.0, 1.0), (179.9, 1.0), (179.9, 0.0)]
