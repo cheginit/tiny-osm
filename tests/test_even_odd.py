@@ -16,15 +16,10 @@ import pytest
 import shapely
 from shapely.geometry import LinearRing, LineString, MultiPolygon, Point, Polygon, shape
 
-from tiny_osm._geojson import (
-    _angle_key,
-    _node,
-    _paths,
-    _relation_fill,
-    _relation_to_feature,
-    _relation_ways,
-    _Walks,
-)
+from tiny_osm._fill import _node
+from tiny_osm._geojson import _relation_fill, _relation_to_feature, _relation_ways
+from tiny_osm._grid import _angle_key
+from tiny_osm._stitch import _paths, _Walks
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
