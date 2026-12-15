@@ -200,7 +200,10 @@ class TestFetchAcrossTiles:
             "members": [member],
         }
 
-        def handler(_req: httpx2.Request) -> httpx2.Response:
+        queries: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            queries.append(parse_qs(req.content.decode())["data"][0])
             return httpx2.Response(200, json={"elements": [way, relation]})
 
         with self._clients(handler):
@@ -213,6 +216,10 @@ class TestFetchAcrossTiles:
                 servers=[_MIRROR],
                 include_node_ids=node_ids,
             )
+        # Ways send their node ids only when asked; relations always keep their members.
+        way_out = ".w out geom;" if node_ids else ".w out tags geom;"
+        assert queries == [queries[0]]
+        assert queries[0].endswith(f"{way_out}.r out geom;")
         way_props, relation_props = (f["properties"] for f in fc["features"])
         assert way_props.get("osm_nodes") == ([11, 12] if node_ids else None)
         assert "osm_nodes" not in relation_props
