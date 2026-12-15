@@ -243,18 +243,23 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 ### D-05: Caller-chosen mirrors
 
-- **Status:** accepted, 2026-12-10.
+- **Status:** accepted, 2026-12-10; second default changed to VK Maps 2026-12-14.
 - **Decision:** `fetch(..., servers=[...])` names the Overpass interpreter URLs to try
     in order. Without it, the comma-separated `TINY_OSM_SERVERS` environment variable
-    applies, and without that, overpass-api.de then overpass.private.coffee. An empty
+    applies, and without that, overpass-api.de then VK Maps (maps.mail.ru). An empty
     list raises `ValueError`.
 - **Why:** On 2026-12-10 both defaults failed (overpass-api.de at capacity,
     overpass.private.coffee with its database down) while VK Maps (maps.mail.ru) and the
     North America server at ovp.dresel.systems answered, and callers had no way to
-    switch.
+    switch. On 2026-12-14 overpass.private.coffee still answered every query with an
+    HTML page reporting its database missing, while VK Maps answered a small query in
+    9.4 s, so VK Maps took its place.
 - **Rejected:** a hard-coded list.
 - **Limits:** A regional server answers a query outside its extract with valid, empty
-    JSON, so the failover of D-06 never moves past it.
+    JSON, so the failover of D-06 never moves past it. A query with `date` timed out on
+    VK Maps after 56 s (2026-12-14), which counts as a failure (D-13), so a dated fetch
+    that falls over to it loses that minute and never gets current data in place of the
+    date.
 
 ### D-06: Failover across mirrors, then a round backoff
 
