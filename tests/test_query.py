@@ -10,7 +10,7 @@ import pytest
 import tiny_osm
 from tiny_osm._query import (
     _MAX_QUERY_AREA_M2,
-    _bbox_area_m2,
+    _bbox_size_m,
     build_overpass_query,
     overpass_date,
     subdivide_bbox,
@@ -47,16 +47,16 @@ class TestValidateBbox:
             validate_bbox(-97.75, 30.30, -97.70, 30.25)
 
 
-class TestBboxAreaM2:
+class TestBboxSizeM:
     def test_small_box(self):
-        area = _bbox_area_m2(-97.75, 30.25, -97.70, 30.30)
+        width, height = _bbox_size_m(-97.75, 30.25, -97.70, 30.30)
         # ~25 km² for this box, sanity check range
-        assert 1e7 < area < 1e9
+        assert 1e7 < width * height < 1e9
 
     def test_symmetry(self):
-        a1 = _bbox_area_m2(-97.75, 30.25, -97.70, 30.30)
-        a2 = _bbox_area_m2(-97.70, 30.25, -97.75, 30.30)
-        assert abs(a1 - a2) < 1.0
+        w1, h1 = _bbox_size_m(-97.75, 30.25, -97.70, 30.30)
+        w2, h2 = _bbox_size_m(-97.70, 30.25, -97.75, 30.30)
+        assert abs(w1 * h1 - w2 * h2) < 1.0
 
 
 class TestSubdivideBbox:
@@ -65,23 +65,28 @@ class TestSubdivideBbox:
         assert len(tiles) == 1
         assert tiles[0] == (-97.75, 30.25, -97.70, 30.30)
 
-    def test_large_bbox_splits(self):
+    def test_large_bbox_splits_into_a_grid(self):
         # 10deg x 10deg box -- well over 2500 km2
         tiles = subdivide_bbox(-100.0, 25.0, -90.0, 35.0)
-        n = math.isqrt(len(tiles))
-        assert len(tiles) == n * n > 1
-        # The tiles form an n x n grid that covers the box with no gap or overlap.
         lefts = sorted({t[0] for t in tiles})
         bottoms = sorted({t[1] for t in tiles})
-        assert len(lefts) == len(bottoms) == n
+        nx, ny = len(lefts), len(bottoms)
+        assert len(tiles) == nx * ny > 1
+        # The tiles form an nx by ny grid that covers the box with no gap or overlap.
         assert lefts[0] == -100.0
-        assert max(t[2] for t in tiles) == pytest.approx(-90.0)
+        assert max(t[2] for t in tiles) == -90.0
         assert bottoms[0] == 25.0
-        assert max(t[3] for t in tiles) == pytest.approx(35.0)
+        assert max(t[3] for t in tiles) == 35.0
         xs = [*lefts, max(t[2] for t in tiles)]
         ys = [*bottoms, max(t[3] for t in tiles)]
-        grid = {(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(n) for j in range(n)}
+        grid = {(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(nx) for j in range(ny)}
         assert set(tiles) == grid
+
+    @pytest.mark.parametrize(("share", "count"), [(1.0004, 2), (2.5, 3), (4.0004, 5), (9.5, 10)])
+    def test_box_splits_into_the_fewest_tiles(self, share, count):
+        """A box *share* times the cap needs ceil(share) tiles, and gets no more."""
+        side = math.sqrt(share * _MAX_QUERY_AREA_M2) / 111_320.0
+        assert len(subdivide_bbox(0.0, 0.0, side, side)) == count
 
     @pytest.mark.parametrize("bbox", [(0.0, 0.0, 2.0, 60.0), (10.0, -70.0, 12.0, 5.0)])
     def test_every_tile_within_the_area_cap(self, bbox):

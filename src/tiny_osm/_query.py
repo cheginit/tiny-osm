@@ -39,29 +39,38 @@ def overpass_date(value: str | dt.date) -> str:
     return f"{value:%Y-%m-%dT%H:%M:%SZ}"
 
 
-def _bbox_area_m2(left: float, bottom: float, right: float, top: float) -> float:
-    """Upper bound on the bbox area: its width taken at the latitude nearest the equator.
+def _bbox_size_m(left: float, bottom: float, right: float, top: float) -> tuple[float, float]:
+    """Upper bounds on the bbox width and height in meters, the width at the latitude nearest the equator.
 
-    Any n x n tile of the box then has at most a 1/n² share of this bound.
+    Any nx by ny tile of the box then has at most a 1/(nx ny) share of their product.
     """
     widest = 0.0 if bottom <= 0 <= top else min(abs(bottom), abs(top))
-    lat_m = (top - bottom) * 111_320.0
-    lon_m = (right - left) * 111_320.0 * math.cos(math.radians(widest))
-    return abs(lat_m * lon_m)
+    width = abs(right - left) * 111_320.0 * math.cos(math.radians(widest))
+    return width, abs(top - bottom) * 111_320.0
 
 
 def subdivide_bbox(
     left: float, bottom: float, right: float, top: float
 ) -> list[tuple[float, float, float, float]]:
-    """Split bbox into an nxn grid if it exceeds _MAX_QUERY_AREA_M2."""
-    area = _bbox_area_m2(left, bottom, right, top)
+    """Split bbox into the fewest tiles of at most _MAX_QUERY_AREA_M2, the squarest on a tie."""
+    width, height = _bbox_size_m(left, bottom, right, top)
+    area = width * height
     if area <= _MAX_QUERY_AREA_M2:
         return [(left, bottom, right, top)]
-    n = math.ceil(math.sqrt(area / _MAX_QUERY_AREA_M2))
+    best: tuple[int, float, int, int] | None = None
+    for nx in range(1, math.ceil(area / _MAX_QUERY_AREA_M2) + 1):
+        ny = math.ceil(area / _MAX_QUERY_AREA_M2 / nx)
+        while area / (nx * ny) > _MAX_QUERY_AREA_M2:  # float rounding at the bound
+            ny += 1
+        tile_w, tile_h = width / nx, height / ny
+        option = (nx * ny, max(tile_w / tile_h, tile_h / tile_w), nx, ny)
+        best = option if best is None else min(best, option)
+    assert best is not None  # noqa: S101 - the loop runs at least once
+    _, _, nx, ny = best
     # The last edge is the bbox's own, so float steps cannot overshoot it (past 180).
-    xs = [left + i * (right - left) / n for i in range(n)] + [right]
-    ys = [bottom + j * (top - bottom) / n for j in range(n)] + [top]
-    return [(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(n) for j in range(n)]
+    xs = [left + i * (right - left) / nx for i in range(nx)] + [right]
+    ys = [bottom + j * (top - bottom) / ny for j in range(ny)] + [top]
+    return [(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(nx) for j in range(ny)]
 
 
 def validate_bbox(left: float, bottom: float, right: float, top: float) -> None:
