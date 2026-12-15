@@ -148,7 +148,8 @@ python = "~=3.12.0"
 python = "~=3.15.0"
 
 [tool.pixi.feature.test.tasks]
-test = "pytest"
+# Run time checks run last, alone, since other workers on the same cores skew them.
+test = "pytest && pytest -m timing -n 0"
 # One process, so the live servers never see two queries at once.
 test-network = "pytest -m network -n 0"
 test-all = "pytest -m '' -n 0"
@@ -290,17 +291,16 @@ ini_options.addopts = [
   "--junitxml=junit.xml",
   "--durations=5",
   "--basetemp=.pytest_tmp",
-  # Tests run on every core; the run time checks share one worker (xdist_group "timing").
+  # Tests run on every core. Network tests run only through test-network and test-all,
+  # and run time checks through test, which runs them alone after the rest.
   "-n",
   "auto",
-  "--dist",
-  "loadgroup",
-  # Network tests run only through test-network and test-all, whose -m overrides this.
   "-m",
-  "not network",
+  "not network and not timing",
 ]
 ini_options.markers = [
   "network: tests that make requests to external services",
+  "timing: run time checks, run in one process with nothing beside them",
 ]
 ini_options.doctest_optionflags = "NORMALIZE_WHITESPACE IGNORE_EXCEPTION_DETAIL NUMBER"
 
