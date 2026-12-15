@@ -25,9 +25,8 @@ class OSMFilters:
     """Predefined Overpass QL tag-filter strings for :func:`fetch`.
 
     Each attribute is a valid ``osm_filter`` value: either a single string
-    or a tuple of strings (which :func:`fetch` issues as separate queries
-    and merges into one FeatureCollection).  Any other Overpass QL tag-filter
-    string works too.
+    or a tuple of strings (which :func:`fetch` sends as one query matching any
+    of them).  Any other Overpass QL tag-filter string works too.
     """
 
     HIGHWAY: str = (
@@ -73,9 +72,8 @@ def fetch(
         Use a member of :class:`OSMFilters` for the built-in presets
         (``OSMFilters.HIGHWAY``, ``OSMFilters.WATERWAY``,
         ``OSMFilters.WATER_BODY``) or pass any valid Overpass QL tag-filter
-        (e.g. ``'["amenity"="restaurant"]'``).  When a sequence is given,
-        each filter is queried separately and the results are merged into a
-        single deduplicated FeatureCollection.
+        (e.g. ``'["amenity"="restaurant"]'``).  A sequence selects the
+        features any of its filters match, in one query per tile.
     servers : sequence of str, optional
         Overpass interpreter URLs to try, in order.  Defaults to the
         comma-separated URLs in the ``TINY_OSM_SERVERS`` environment variable
@@ -145,12 +143,12 @@ def fetch(
     if cache is not None:
         cache.mkdir(parents=True, exist_ok=True)
 
-    filters = [osm_filter] if isinstance(osm_filter, str) else list(osm_filter)
-    tiles = subdivide_bbox(left, bottom, right, top)
+    # One query per tile covers every filter; a sorted list keys the cache in any order.
+    filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
+    tiles = subdivide_bbox(left, bottom, right, top) if filters else []
     queries = [
-        build_overpass_query(*tile, f, include_nodes=include_nodes, date=stamp)
+        build_overpass_query(*tile, filters, include_nodes=include_nodes, date=stamp)
         for tile in tiles
-        for f in filters
     ]
 
     merger = FeatureMerger(node_ids=include_node_ids)

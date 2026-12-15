@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+from typing import TYPE_CHECKING
 
 from tiny_osm.exceptions import ValidationError
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 OVERPASS_SERVER_TIMEOUT = 180  # seconds the server spends executing the query
 _MAX_QUERY_AREA_M2 = 50_000 * 50_000  # 2 500 km²
@@ -84,17 +88,17 @@ def build_overpass_query(
     bottom: float,
     right: float,
     top: float,
-    osm_filter: str,
+    osm_filters: Sequence[str],
     *,
     include_nodes: bool = False,
     date: str | None = None,
 ) -> str:
-    """Build the query; *date* is an :func:`overpass_date` string."""
+    """Build one query for the union of *osm_filters*; *date* is an :func:`overpass_date` string."""
     bbox_str = f"{bottom},{left},{top},{right}"
     settings = f"[out:json][timeout:{OVERPASS_SERVER_TIMEOUT}]"
     if date is not None:
         settings += f'[date:"{date}"]'
     # `out geom;` embeds coordinates inline, so no node recursion is needed.
     types = ("node", "way", "relation") if include_nodes else ("way", "relation")
-    statements = "".join(f"{t}{osm_filter}({bbox_str});" for t in types)
+    statements = "".join(f"{t}{f}({bbox_str});" for t in types for f in osm_filters)
     return f"{settings};({statements});out geom;"

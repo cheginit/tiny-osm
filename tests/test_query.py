@@ -101,7 +101,7 @@ class TestSubdivideBbox:
 
 class TestBuildOverpassQuery:
     def test_query_format(self):
-        q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, '["highway"]')
+        q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, ['["highway"]'])
         assert "[out:json]" in q
         assert "[maxsize:" not in q
         assert "30.25,-97.75,30.3,-97.7" in q
@@ -112,9 +112,9 @@ class TestBuildOverpassQuery:
         assert ">;" not in q
 
     def test_nodes_only_on_request(self):
-        q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, '["highway"]')
+        q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, ['["highway"]'])
         assert "node[" not in q
-        q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, '["a"]', include_nodes=True)
+        q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, ['["a"]'], include_nodes=True)
         bbox = "(30.25,-97.75,30.3,-97.7);"
         assert f'(node["a"]{bbox}way["a"]{bbox}relation["a"]{bbox});' in q
 
@@ -147,7 +147,7 @@ class TestOverpassDate:
             overpass_date(value)
 
     def test_date_setting_in_query(self):
-        q = build_overpass_query(0, 0, 1, 1, '["a"]', date="2015-01-01T00:00:00Z")
+        q = build_overpass_query(0, 0, 1, 1, ['["a"]'], date="2015-01-01T00:00:00Z")
         assert q.startswith('[out:json][timeout:180][date:"2015-01-01T00:00:00Z"];')
 
 
