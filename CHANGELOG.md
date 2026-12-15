@@ -1,10 +1,10 @@
 # What's New
 
-The changes in each release, by kind. A pull request that changes what users see adds
-its entry under Unreleased, in their terms, with a link to the pull request. This
-project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The changes in each release, by kind. towncrier builds each release's section from the
+news fragments that pull requests add to `changes/`. This project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+<!-- towncrier release notes start -->
 
 ## v0.3.0 (2026-12-15)
 
@@ -25,32 +25,35 @@ Overpass queries. VK Maps replaces overpass.private.coffee as the second default
 
 ### Breaking Changes
 
+- A server URL with port 0, no usable host, or an entry that is not a string raises
+    `ValidationError` ([#16](https://github.com/cheginit/tiny-osm/pull/16),
+    [#17](https://github.com/cheginit/tiny-osm/pull/17),
+    [#18](https://github.com/cheginit/tiny-osm/pull/18)).
+- A geometry with a coordinate outside WGS84, missing, or not a number is dropped, and
+    an OSM tag named `osm_nodes` is dropped from every feature
+    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
 - Multipolygon and boundary relations are filled by the even-odd rule over all their
     rings, computed exactly on the 1e-7 degree grid. The output is always valid and the
     same for every member order, way direction, and way split. Geometry can differ from
     0.2.0 for relations whose members overlap, repeat, dangle, cross, or split a ring
     ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- Answers cached by 0.2.0 are fetched again once, since every query's text changed
+    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
 - VK Maps (maps.mail.ru) replaces overpass.private.coffee as the second default server.
     overpass.private.coffee has answered every query with an error page since at least
     2026-12-10. A query with `date` timed out on VK Maps, so a dated fetch that reaches
     it fails over ([#24](https://github.com/cheginit/tiny-osm/pull/24)).
-- Answers cached by 0.2.0 are fetched again once, since every query's text changed
-    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
-- A geometry with a coordinate outside WGS84, missing, or not a number is dropped, and
-    an OSM tag named `osm_nodes` is dropped from every feature
-    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
-- A server URL with port 0, no usable host, or an entry that is not a string raises
-    `ValidationError` ([#16](https://github.com/cheginit/tiny-osm/pull/16),
-    [#17](https://github.com/cheginit/tiny-osm/pull/17),
-    [#18](https://github.com/cheginit/tiny-osm/pull/18)).
 
 ### Bug Fixes
 
+- A failed fetch frees the answers and frames it held
+    ([#16](https://github.com/cheginit/tiny-osm/pull/16),
+    [#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- The `/status` page is found from the parsed server path and keeps its query string
+    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
 - A 429 now starts the cooldown even when its body cannot be decoded or its stream fails
     to close, and the cooldown holds back every URL of that server, whatever its
     spelling ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
-- The `/status` page is found from the parsed server path and keeps its query string
-    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
 - Server credentials and query strings are masked in logs and error messages
     ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
 - A cached answer that reports an error is fetched again
@@ -62,24 +65,21 @@ Overpass queries. VK Maps replaces overpass.private.coffee as the second default
     [#19](https://github.com/cheginit/tiny-osm/pull/19)).
 - An iterator passed as `servers` is read once
     ([#19](https://github.com/cheginit/tiny-osm/pull/19)).
-- A failed fetch frees the answers and frames it held
-    ([#16](https://github.com/cheginit/tiny-osm/pull/16),
-    [#17](https://github.com/cheginit/tiny-osm/pull/17)).
 
 ### Performance
 
-- A list of tag filters goes out as one query per tile: `OSMFilters.WATER_BODY` took
-    four queries per tile and now takes one
-    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
-- A box over 2,500 km² splits into the fewest tiles under that cap: a box 2.5 times the
-    cap takes 3 queries, where it took 4
-    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
-- Ways come back without their node lists unless `include_node_ids=True`, which shrank a
-    12.0 MB answer to 10.3 MB ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
 - Each Overpass answer is converted as it arrives, so a multi-tile fetch holds one raw
     answer at a time ([#16](https://github.com/cheginit/tiny-osm/pull/16)).
 - Relation assembly takes time linear in the size of the relation, including for many
     overlapping or repeated ways ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- A box over 2,500 km² splits into the fewest tiles under that cap: a box 2.5 times the
+    cap takes 3 queries, where it took 4
+    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
+- A list of tag filters goes out as one query per tile: `OSMFilters.WATER_BODY` took
+    four queries per tile and now takes one
+    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
+- Ways come back without their node lists unless `include_node_ids=True`, which shrank a
+    12.0 MB answer to 10.3 MB ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
 
 ### Documentation
 
@@ -90,18 +90,18 @@ Overpass queries. VK Maps replaces overpass.private.coffee as the second default
 
 ### Internal Changes
 
-- The multipolygon engine is split into the `_grid`, `_index`, `_stitch`, `_fill`, and
-    `_antimeridian` modules ([#23](https://github.com/cheginit/tiny-osm/pull/23)).
+- The source distribution ships only the package, tests, changelog, and authors, and the
+    changelog is written by hand ([#13](https://github.com/cheginit/tiny-osm/pull/13),
+    [#25](https://github.com/cheginit/tiny-osm/pull/25)).
+- The offline tests run on every core with pytest-xdist, and the run time checks run
+    alone after them ([#21](https://github.com/cheginit/tiny-osm/pull/21),
+    [#24](https://github.com/cheginit/tiny-osm/pull/24)).
 - A test checks relation fill against regions built independently with shapely, and an
     offline test runs `fetch()` over HTTP against recorded answers
     ([#22](https://github.com/cheginit/tiny-osm/pull/22),
     [#24](https://github.com/cheginit/tiny-osm/pull/24)).
-- The offline tests run on every core with pytest-xdist, and the run time checks run
-    alone after them ([#21](https://github.com/cheginit/tiny-osm/pull/21),
-    [#24](https://github.com/cheginit/tiny-osm/pull/24)).
-- The source distribution ships only the package, tests, changelog, and authors, and the
-    changelog is written by hand ([#13](https://github.com/cheginit/tiny-osm/pull/13),
-    [#25](https://github.com/cheginit/tiny-osm/pull/25)).
+- The multipolygon engine is split into the `_grid`, `_index`, `_stitch`, `_fill`, and
+    `_antimeridian` modules ([#23](https://github.com/cheginit/tiny-osm/pull/23)).
 
 ## v0.2.0 (2026-12-11)
 
