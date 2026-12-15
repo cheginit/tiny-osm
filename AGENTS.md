@@ -63,26 +63,26 @@ created on first use. Never call bare `pytest`, `python`, or `pyright`. The envi
 install on Linux with glibc 2.28 or newer (pixi's default), on macOS 14 or newer with
 Apple Silicon, and on 64-bit Windows.
 
-| Task                       | Command                             |
-| -------------------------- | ----------------------------------- |
-| Lint (pre-commit)          | `pixi r lint`                       |
-| Dependency audit           | `pixi r audit`                      |
-| Type check                 | `pixi r typecheck`                  |
-| Test, offline (3.12)       | `pixi r -e test312 test`            |
-| Test, offline (3.15)       | `pixi r -e test315 test`            |
-| Test, network-marked only  | `pixi r -e test315 test-network`    |
-| Test, everything           | `pixi r -e test315 test-all`        |
-| Coverage report / HTML     | `pixi r -e test315 report` / `html` |
-| Run Python                 | `pixi r -e dev python ...`          |
-| Spell check (writes fixes) | `pixi r spell`                      |
-| Changelog preview          | `pixi r changelog`                  |
-| Docs, strict build         | `pixi r docs`                       |
-| Docs, live preview         | `pixi r docs-serve`                 |
-| Notebooks, sync and run    | `pixi r nb-run`                     |
-| Notebooks, pair a new one  | `pixi r nb-pair`                    |
-| Overpass replay server     | `pixi r -e test315 overpass-replay` |
-| Same, recording misses     | `pixi r -e test315 overpass-record` |
-| Re-record test answers     | `pixi r -e test315 record-fixtures` |
+| Task                       | Command                                     |
+| -------------------------- | ------------------------------------------- |
+| Lint (pre-commit)          | `pixi r lint`                               |
+| Dependency audit           | `pixi r audit`                              |
+| Type check                 | `pixi r typecheck`                          |
+| Test, offline (3.12)       | `pixi r -e test312 test`                    |
+| Test, offline (3.15)       | `pixi r -e test315 test`                    |
+| Test, network-marked only  | `pixi r -e test315 test-network`            |
+| Test, everything           | `pixi r -e test315 test-all`                |
+| Coverage report / HTML     | `pixi r -e test315 report` / `html`         |
+| Run Python                 | `pixi r -e dev python ...`                  |
+| Spell check (writes fixes) | `pixi r spell`                              |
+| Changelog, head a release  | `pixi r -e dev changelog-update v<version>` |
+| Docs, strict build         | `pixi r docs`                               |
+| Docs, live preview         | `pixi r docs-serve`                         |
+| Notebooks, sync and run    | `pixi r nb-run`                             |
+| Notebooks, pair a new one  | `pixi r nb-pair`                            |
+| Overpass replay server     | `pixi r -e test315 overpass-replay`         |
+| Same, recording misses     | `pixi r -e test315 overpass-record`         |
+| Re-record test answers     | `pixi r -e test315 record-fixtures`         |
 
 Environments: `dev`, `test312`, `test315`, `typecheck`, `lint`, `docs`.
 
