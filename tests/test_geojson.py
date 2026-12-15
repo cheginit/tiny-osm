@@ -1692,16 +1692,14 @@ def test_open_walk_logs_only_the_points_it_drops(caplog, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _parts_west_or_east(geometry: dict) -> list[list[list[float]]]:
-    """The parts' coordinate lists, each checked to lie on one side of the antimeridian."""
+def _parts_west_or_east(geometry: dict) -> list:
+    """The parts, each checked to lie in [-180, 180] with no edge across the antimeridian."""
     multi = geometry["type"].startswith("Multi")
     parts = geometry["coordinates"] if multi else [geometry["coordinates"]]
-    if geometry["type"].endswith("Polygon"):
-        parts = [[p for ring in part for p in ring] for part in parts]
-    for part in parts:
-        xs = [x for x, _ in part]
-        assert -180 <= min(xs) <= max(xs) <= 180
-        assert max(xs) - min(xs) <= 180, part
+    lines = [r for part in parts for r in part] if geometry["type"].endswith("Polygon") else parts
+    for line in lines:
+        assert all(-180 <= x <= 180 for x, _ in line)
+        assert all(abs(q[0] - p[0]) <= 180 for p, q in pairwise(line)), line
     return parts
 
 
@@ -1797,6 +1795,80 @@ def test_relation_ring_far_from_the_antimeridian_keeps_its_place(far, area):
     assert len(_parts_west_or_east(geometry)) == 3
     assert shape(geometry).is_valid
     assert shape(geometry).area == pytest.approx(area)
+
+
+_JUMPING_BOX = [(178.0, 0.0), (-176.0, 0.0), (-176.0, 4.0), (178.0, 4.0), (178.0, 0.0)]
+_BOX_IN_IT = [(-179.0, 1.0), (-178.0, 1.0), (-178.0, 3.0), (-179.0, 3.0), (-179.0, 1.0)]
+_DOUBLED = [(-179.0, 1.0), (0.5, 1.0)]
+
+
+@pytest.mark.parametrize(
+    ("members", "area", "parts"),
+    [
+        (
+            [
+                ("outer", [(179.0, 0.0), (-179.0, 0.0), (-179.0, 1.0), (179.0, 1.0), (179.0, 0.0)]),
+                ("outer", [(-3.0, 2.0), (3.0, 2.0), (3.0, 6.0), (-3.0, 6.0), (-3.0, 2.0)]),
+                ("inner", [(-2.0, 3.0), (-1.0, 3.0), (-1.0, 5.0), (-2.0, 5.0), (-2.0, 3.0)]),
+            ],
+            24,
+            3,
+        ),
+        *(
+            ([("outer", _JUMPING_BOX), ("inner", inner), (role, _DOUBLED), (role, _DOUBLED)], 22, 2)
+            for role in ("inner", "outer")
+            for inner in (_BOX_IN_IT, [*_BOX_IN_IT[1:], _BOX_IN_IT[1]])
+        ),
+        (
+            [
+                ("outer", [(-10.0, 0.0), (100.0, 0.0), (-170.0, 0.0), (-170.0, 1.0)]),
+                ("outer", [(-170.0, 1.0), (100.0, 1.0), (-10.0, 1.0), (-10.0, 0.0)]),
+            ],
+            200,
+            2,
+        ),
+    ],
+    ids=[
+        "hole far west of a straddling shell",
+        "doubled inner path",
+        "doubled inner path, hole rotated",
+        "doubled outer path",
+        "doubled outer path, hole rotated",
+        "strip across 0 and the antimeridian",
+    ],
+)
+def test_relation_cut_meridian_lies_in_a_gap_of_every_edge(members, area, parts):
+    """Each relation jumps across the antimeridian; the rest of it keeps its place."""
+    from shapely.geometry import shape
+
+    relation = {
+        "type": "relation",
+        "id": 1,
+        "tags": {"type": "multipolygon"},
+        "members": [_member(role, way, ref=k) for k, (role, way) in enumerate(members)],
+    }
+    feature = _relation_to_feature(relation)
+    assert feature is not None
+    geometry = feature["geometry"]
+    assert len(_parts_west_or_east(geometry)) == parts
+    assert shape(geometry).is_valid
+    assert shape(geometry).area == pytest.approx(area)
+
+
+def test_relation_whose_edges_span_every_longitude_stays_uncut():
+    """Edges span 0 to 170, the jump to -170, then -170 to 0: no gap is left for a cut."""
+    ring = [(0.0, 0.0), (170.0, 0.0), (-170.0, 0.0), (-10.0, 1.0), (0.0, 1.0), (0.0, 0.0)]
+    relation = {
+        "type": "relation",
+        "id": 1,
+        "tags": {"type": "multipolygon"},
+        "members": [_member("outer", ring)],
+    }
+    feature = _relation_to_feature(relation)
+    assert feature is not None
+    coords = feature["geometry"]["coordinates"]
+    assert feature["geometry"]["type"] == "Polygon"
+    assert all(abs(x) != 180 for r in coords for x, _ in r)
 
 
 @pytest.mark.parametrize("tags", [{}, {"natural": "water"}], ids=["line", "area"])
