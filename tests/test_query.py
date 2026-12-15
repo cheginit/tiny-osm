@@ -121,7 +121,14 @@ class TestBuildOverpassQuery:
         assert "node[" not in q
         q = build_overpass_query(-97.75, 30.25, -97.70, 30.30, ['["a"]'], include_nodes=True)
         bbox = "(30.25,-97.75,30.3,-97.7);"
-        assert f'(node["a"]{bbox}way["a"]{bbox}relation["a"]{bbox});' in q
+        assert f'(node["a"]{bbox})->.n;(way["a"]{bbox})->.w;(relation["a"]{bbox})->.r;' in q
+        assert q.endswith(".n out geom;.w out tags geom;.r out geom;")
+
+    @pytest.mark.parametrize(("node_ids", "way_out"), [(False, "tags geom"), (True, "geom")])
+    def test_ways_list_node_ids_only_on_request(self, node_ids, way_out):
+        """``out tags`` drops a way's node ids; relations keep ``out geom`` for their members."""
+        q = build_overpass_query(0, 0, 1, 1, ['["a"]'], node_ids=node_ids)
+        assert q.endswith(f".w out {way_out};.r out geom;")
 
 
 class TestOverpassDate:

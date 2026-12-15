@@ -147,7 +147,9 @@ def fetch(
     filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
     tiles = subdivide_bbox(left, bottom, right, top) if filters else []
     queries = [
-        build_overpass_query(*tile, filters, include_nodes=include_nodes, date=stamp)
+        build_overpass_query(
+            *tile, filters, include_nodes=include_nodes, node_ids=include_node_ids, date=stamp
+        )
         for tile in tiles
     ]
 

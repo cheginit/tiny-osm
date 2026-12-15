@@ -100,14 +100,24 @@ def build_overpass_query(
     osm_filters: Sequence[str],
     *,
     include_nodes: bool = False,
+    node_ids: bool = False,
     date: str | None = None,
 ) -> str:
-    """Build one query for the union of *osm_filters*; *date* is an :func:`overpass_date` string."""
+    """Build one query for the union of *osm_filters*; *date* is an :func:`overpass_date` string.
+
+    Ways list their node ids only with *node_ids*: ``out tags geom`` leaves them out, 15%
+    of a highway answer.  Relations keep ``out geom``, since ``tags`` drops their members.
+    """
     bbox_str = f"{bottom},{left},{top},{right}"
     settings = f"[out:json][timeout:{OVERPASS_SERVER_TIMEOUT}]"
     if date is not None:
         settings += f'[date:"{date}"]'
-    # `out geom;` embeds coordinates inline, so no node recursion is needed.
+    # `geom` embeds coordinates inline, so no node recursion is needed.
     types = ("node", "way", "relation") if include_nodes else ("way", "relation")
-    statements = "".join(f"{t}{f}({bbox_str});" for t in types for f in osm_filters)
-    return f"{settings};({statements});out geom;"
+    sets = "".join(
+        f"({''.join(f'{t}{f}({bbox_str});' for f in osm_filters)})->.{t[0]};" for t in types
+    )
+    outs = "".join(
+        f".{t[0]} out {'tags geom' if t == 'way' and not node_ids else 'geom'};" for t in types
+    )
+    return f"{settings};{sets}{outs}"
