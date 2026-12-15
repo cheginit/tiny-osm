@@ -1,8 +1,8 @@
 """Convert Overpass API responses into GeoJSON Features.
 
-The Overpass queries built by :mod:`tiny_osm._query` use ``out geom;``,
-so every way and every relation member already carries its lat/lon
-coordinates inline - no secondary node-ID lookup is needed.
+The Overpass queries built by :mod:`tiny_osm._query` use ``out geom`` (``out tags
+geom`` for ways without node ids), so every way and every relation member already
+carries its lat/lon coordinates inline - no secondary node-ID lookup is needed.
 
 This module turns that raw response stream into a valid GeoJSON
 ``FeatureCollection`` dict that can be fed directly to
