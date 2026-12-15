@@ -134,14 +134,15 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     half up to the grid on the edge's west-to-east order, so a line and an area cut an
     edge at one point whichever way it runs. For an area, a cut meridian is chosen in
     the widest gap, the westmost on a tie, between the longitudes that the edges span,
-    where an edge that jumps spans the short way across +/-180, and every longitude west
-    of the cut moves 360 degrees east. No edge spans the cut, so no ring splits there,
-    and every cut in a gap gives the same fill, so edges that cancel cannot change it.
-    The fill is assembled as above, each of its rings is clipped to each side of 180
-    degrees (Sutherland and Hodgman 1974), and the clipped rings, the east ones moved
-    back, are filled again as outer rings, which cancels the edges the clips lay along
-    the meridian twice. A feature with no such jump keeps its geometry, so features that
-    OSM splits at the meridian, with nodes on +/-180, stay as they are.
+    where an edge that jumps spans the short way across +/-180 and an edge given an even
+    number of times in one role spans nothing, and every longitude west of the cut moves
+    360 degrees east. No edge spans the cut, so no ring splits there, and every cut in a
+    gap gives the same fill, so edges that cancel cannot change it. The fill is
+    assembled as above, each of its rings is clipped to each side of 180 degrees
+    (Sutherland and Hodgman 1974), and the clipped rings, the east ones moved back, are
+    filled again as outer rings, which cancels the edges the clips lay along the
+    meridian twice. A feature with no such jump keeps its geometry, so features that OSM
+    splits at the meridian, with nodes on +/-180, stay as they are.
 - **Why:** Shapely, GEOS, and pandas would undo the small install of D-01, and
     `geopandas.GeoDataFrame.from_features` reads the dict directly. Placing each hole in
     a shell and then cutting, merging, and splitting rings case by case kept emitting
@@ -220,8 +221,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     above, and else in the shell around that ring, in O(n log n) comparisons. When two
     edges cross, every pair of overlapping boxes is compared. An area whose edges span
     every longitude, such as a ring around a pole, leaves no gap for the antimeridian
-    cut: its ways stay as given, and it comes out as one planar polygon; a line is cut
-    at each jump on its own and has no such limit.
+    cut: its ways stay as given, and it comes out as one planar polygon. Canceling edges
+    that overlap only in part, such as two copies of a path split at different vertices,
+    still span longitudes in that search, since it runs before noding; a line is cut at
+    each jump on its own and has no such limit.
 
 ### D-04: Tiles of at most 2,500 km²
 
