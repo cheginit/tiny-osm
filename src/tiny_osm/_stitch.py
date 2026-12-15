@@ -4,8 +4,6 @@ Splits chains at repeated vertices, keeps edges of odd multiplicity, and walks t
 remaining paths into closed rings.
 """
 
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
-
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -15,15 +13,15 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from tiny_osm._grid import _angle_key, _is_closed, _Point, _Ring, _turn
+from tiny_osm._grid import Point, Ring, angle_key, is_closed, orientation
 from tiny_osm._logging import logger
 
 
-def _split_at_repeats(ring: _Ring) -> list[_Ring]:
+def split_at_repeats(ring: Ring) -> list[Ring]:
     """Split a closed chain that passes through a vertex twice into simple rings."""
-    loops: list[_Ring] = []
-    stack: _Ring = []
-    position: dict[_Point, int] = {}
+    loops: list[Ring] = []
+    stack: Ring = []
+    position: dict[Point, int] = {}
     for point in ring:
         if point in position:
             start = position[point]
@@ -37,20 +35,20 @@ def _split_at_repeats(ring: _Ring) -> list[_Ring]:
     return loops
 
 
-def _loops(chain: _Ring) -> list[_Ring]:
+def _loops(chain: Ring) -> list[Ring]:
     """Split closed *chain* at repeated vertices."""
-    return [ring for ring in _split_at_repeats(chain) if _is_closed(ring)]
+    return [ring for ring in split_at_repeats(chain) if is_closed(ring)]
 
 
-def _odd_edges(ways: list[_Ring]) -> list[_Ring]:
+def odd_edges(ways: list[Ring]) -> list[Ring]:
     """The edges that *ways* hold an odd number of times, once each, as ways.
 
     Edges given twice, by two ways or by one, cancel, as they do in the even-odd fill, so
-    on noded ways (see `_node`) overlapping and repeated paths leave one edge set, however
+    on noded ways (see `node_ways`) overlapping and repeated paths leave one edge set, however
     the members split them.
     """
     count = Counter((p, q) if p < q else (q, p) for way in ways for p, q in pairwise(way))
-    odd: list[_Ring] = []
+    odd: list[Ring] = []
     for way in ways:
         chain = [way[0]]
         for p, q in pairwise(way):
@@ -65,8 +63,8 @@ def _odd_edges(ways: list[_Ring]) -> list[_Ring]:
     return odd
 
 
-def _pieces(ways: list[_Ring]) -> tuple[list[_Ring], set[_Point]]:
-    """The odd edges of *ways* (see `_odd_edges`) cut at their junctions, and the junctions.
+def _pieces(ways: list[Ring]) -> tuple[list[Ring], set[Point]]:
+    """The odd edges of *ways* (see `odd_edges`) cut at their junctions, and the junctions.
 
     A junction is a vertex with other than two edge ends.  A point repeated in a row counts
     once.
@@ -85,8 +83,8 @@ def _pieces(ways: list[_Ring]) -> tuple[list[_Ring], set[_Point]]:
         junction = {p for p, k in ends.items() if k != 2}
         pieces = ways
     else:
-        ways = _odd_edges(ways)
-        degree: Counter[_Point] = Counter()
+        ways = odd_edges(ways)
+        degree: Counter[Point] = Counter()
         for way in ways:
             degree.update(way)
             degree.update(way[1:-1])
@@ -102,20 +100,20 @@ def _pieces(ways: list[_Ring]) -> tuple[list[_Ring], set[_Point]]:
     return pieces, junction
 
 
-def _paths(ways: list[_Ring]) -> tuple[list[_Ring], list[_Ring]]:
+def ring_paths(ways: list[Ring]) -> tuple[list[Ring], list[Ring]]:
     """The edges of *ways* as paths between junctions, and as cycles through none."""
     pieces, junction = _pieces(ways)
     # End 2 * i is the start of piece i and 2 * i + 1 its end; two meet at each other vertex.
-    meet: dict[_Point, list[int]] = defaultdict(list)
+    meet: dict[Point, list[int]] = defaultdict(list)
     for i, piece in enumerate(pieces):
         for e, p in ((2 * i, piece[0]), (2 * i + 1, piece[-1])):
             if p not in junction:
                 meet[p].append(e)
     used = [False] * len(pieces)
 
-    def follow(e: int, stop: Callable[[_Point], bool]) -> _Ring:
+    def follow(e: int, stop: Callable[[Point], bool]) -> Ring:
         """The pieces joined from end *e* on, until *stop* holds at the tail."""
-        path: _Ring = []
+        path: Ring = []
         while True:
             used[e >> 1] = True
             piece = pieces[e >> 1]
@@ -135,20 +133,20 @@ def _paths(ways: list[_Ring]) -> tuple[list[_Ring], list[_Ring]]:
     return paths, cycles
 
 
-def _bridges(paths: list[_Ring]) -> set[int]:
+def _bridges(paths: list[Ring]) -> set[int]:
     """The *paths* that lie on no cycle, found by Tarjan's lowpoints without recursion.
 
     Parallel paths each lie on the cycle they make together.
     """
-    graph: dict[_Point, list[tuple[_Point, int]]] = defaultdict(list)
+    graph: dict[Point, list[tuple[Point, int]]] = defaultdict(list)
     for k, path in enumerate(paths):
         if path[0] != path[-1]:
             graph[path[0]].append((path[-1], k))
             graph[path[-1]].append((path[0], k))
-    order: dict[_Point, int] = {}
-    low: dict[_Point, int] = {}
+    order: dict[Point, int] = {}
+    low: dict[Point, int] = {}
     # The tree edge into each vertex and the vertex it comes from; a root is its own parent.
-    tree: dict[_Point, tuple[int, _Point]] = {}
+    tree: dict[Point, tuple[int, Point]] = {}
     bridges: set[int] = set()
     for root, ends in graph.items():
         if root in order:
@@ -175,15 +173,15 @@ def _bridges(paths: list[_Ring]) -> set[int]:
     return bridges
 
 
-def _from_lowest(cycle: _Ring) -> _Ring:
+def _from_lowest(cycle: Ring) -> Ring:
     """Closed *cycle*, which repeats no vertex, from its lowest vertex, counterclockwise there."""
     i = cycle.index(min(cycle))
     ring = [*cycle[i:-1], *cycle[:i], cycle[i]]
     # Every other vertex lies right of the lowest, so the first edge turns least left.
-    return ring[::-1] if _turn(ring[0], ring[1], ring[-2]) < 0 else ring
+    return ring[::-1] if orientation(ring[0], ring[1], ring[-2]) < 0 else ring
 
 
-class _Walks:
+class Walks:
     """Paths between junctions, walked into rings where only the geometry picks each turn.
 
     A walk starts at the lowest junction with an unused path, on the first of those
@@ -193,10 +191,10 @@ class _Walks:
     twice; an open walk keeps those loops, and the rest is dropped.
     """
 
-    def __init__(self, paths: list[_Ring]) -> None:
+    def __init__(self, paths: list[Ring]) -> None:
         self.paths = paths
         # End 2k leaves path k at its start and 2k + 1 at its end; slots hold them by junction.
-        self.at: dict[_Point, list[int]] = defaultdict(list)
+        self.at: dict[Point, list[int]] = defaultdict(list)
         for k, path in enumerate(paths):
             self.at[path[0]].append(2 * k)
             self.at[path[-1]].append(2 * k + 1)
@@ -205,7 +203,7 @@ class _Walks:
         # Each slot points at the slot clockwise of it, or past it to one not yet used.
         self.before: list[int] = []
         for p, ends in self.at.items():
-            key = _angle_key(p)
+            key = angle_key(p)
             ends.sort(key=lambda e: key(paths[e >> 1][1] if e % 2 == 0 else paths[e >> 1][-2]))
             n = len(self.slots)
             self.before += [n + len(ends) - 1, *range(n, n + len(ends) - 1)]
@@ -225,7 +223,7 @@ class _Walks:
             before[i], i = root, before[i]
         return self.slots[root]
 
-    def walk(self, e: int, stop: _Point | None) -> _Ring:
+    def walk(self, e: int, stop: Point | None) -> Ring:
         """The points from end *e* on, until the walk reaches *stop* or finds no unused end."""
         pts = [self.paths[e >> 1][-(e % 2)]]
         while True:
@@ -238,8 +236,8 @@ class _Walks:
                 return pts
             e = self.right_of(e ^ 1)
 
-    def rings(self, relation_id: int, role: str, *, log: bool = True) -> list[_Ring]:
-        rings: list[_Ring] = []
+    def rings(self, relation_id: int, role: str, *, log: bool = True) -> list[Ring]:
+        rings: list[Ring] = []
         for start in sorted(self.at):
             i = self.slot[self.at[start][0]]
             while self.free[start]:
@@ -259,25 +257,25 @@ class _Walks:
         return rings
 
 
-def _assemble_rings(
-    ways: list[_Ring], relation_id: int = 0, role: str = "outer", *, log: bool = True
-) -> list[_Ring]:
-    """Stitch one role's noded ways (see `_node`) into closed rings.
+def assemble_rings(
+    ways: list[Ring], relation_id: int = 0, role: str = "outer", *, log: bool = True
+) -> list[Ring]:
+    """Stitch one role's noded ways (see `node_ways`) into closed rings.
 
     The rings depend only on the edges that an odd number of ways hold, not on member
     order, way direction, or where the ways end.  Edges that lie on no cycle, such as a
     spur, are logged and dropped.  A cycle through no junction is a ring, and the other
-    paths are walked into rings by `_Walks`.  Each ring runs counterclockwise from its
+    paths are walked into rings by `Walks`.  Each ring runs counterclockwise from its
     lowest vertex, and the rings come sorted.  Dropped material is logged when *log* holds.
     """
-    paths, cycles = _paths(ways)
+    paths, cycles = ring_paths(ways)
     if bridges := _bridges(paths):
         if log:
             logger.debug(f"relation {relation_id}: dropped {role} paths on no ring: {len(bridges)}")
-        paths, more = _paths([path for k, path in enumerate(paths) if k not in bridges])
+        paths, more = ring_paths([path for k, path in enumerate(paths) if k not in bridges])
         cycles += more
     # A cycle repeats no vertex, so one of four points has three distinct ones.
-    rings = [cycle for cycle in cycles if len(cycle) > 3] + _Walks(paths).rings(
+    rings = [cycle for cycle in cycles if len(cycle) > 3] + Walks(paths).rings(
         relation_id, role, log=log
     )
     return sorted(map(_from_lowest, rings))

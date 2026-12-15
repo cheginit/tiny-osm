@@ -4,8 +4,6 @@ Nodes rings at their contacts, labels the faces of the planar graph by crossing 
 and assigns the inner rings to the outer rings that enclose them.
 """
 
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
-
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -17,27 +15,27 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 from tiny_osm._grid import (
-    _area2,
-    _Box,
-    _by_angle,
-    _crossing,
-    _in_pixel,
-    _on_segment,
-    _Point,
-    _Ring,
-    _ring_box,
+    Box,
+    Point,
+    Ring,
+    area2,
+    by_angle,
+    crossing,
+    in_pixel,
+    on_segment,
+    ring_box,
 )
-from tiny_osm._index import _Chains, _Edge, _Segment, _Sweep, _touching_boxes
+from tiny_osm._index import Chains, Edge, Segment, Sweep, touching_boxes
 from tiny_osm._logging import logger
-from tiny_osm._stitch import _split_at_repeats
+from tiny_osm._stitch import split_at_repeats
 
-_RingEdge = tuple[int, int, _Point, _Point]
-
-
-_Crossing = tuple[_Edge, _Edge, _Point, bool]
+_RingEdge = tuple[int, int, Point, Point]
 
 
-class _Contacts:
+_Crossing = tuple[Edge, Edge, Point, bool]
+
+
+class Contacts:
     """Where the *members* rings meet: vertices on edges, crossings, and touching rings.
 
     A ring may also be an open way.  An edge takes the vertices that lie on it.  Given the
@@ -50,20 +48,20 @@ class _Contacts:
     def __init__(self, outers: int, crossings: list[_Crossing] | None = None) -> None:
         self.outers = outers
         self.snap = crossings is not None
-        self.takes = _in_pixel if self.snap else _on_segment
+        self.takes = in_pixel if self.snap else on_segment
         # Points to insert in an edge, each with a source ring.  The rings are all kept when
         # snap rounding, so each edge then holds each hot pixel once, with its own ring.
-        self.splits: dict[_Edge, set[tuple[_Point, int]]] = defaultdict(set)
+        self.splits: dict[Edge, set[tuple[Point, int]]] = defaultdict(set)
         # Ring pairs (a <= b) that touch or cross; (a, a) when a ring touches itself.
         self.links: set[tuple[int, int]] = set()
         # The rings through each vertex that two rings share.
-        self.meets: dict[_Point, set[int]] = defaultdict(set)
+        self.meets: dict[Point, set[int]] = defaultdict(set)
         # The vertices of each ring that lie on an outer ring other than itself.
-        self.on: dict[int, set[_Point]] = defaultdict(set)
+        self.on: dict[int, set[Point]] = defaultdict(set)
         # The edges that properly cross, their rounded crossing, and whether it is exact.
         self.crossings: list[_Crossing] = []
         # The rounded crossings on each edge.
-        self.hot: dict[_Edge, set[_Point]] = defaultdict(set)
+        self.hot: dict[Edge, set[Point]] = defaultdict(set)
         for e, f, point, _ in crossings or []:
             self.hot[e].add(point)
             self.hot[f].add(point)
@@ -95,9 +93,9 @@ class _Contacts:
             for p in shared:
                 self.meets[p].update((a, b))
             link = True
-        elif not (shared or link or self.snap) and (point := _crossing(p1, p2, q1, q2)):
+        elif not (shared or link or self.snap) and (point := crossing(p1, p2, q1, q2)):
             # A crossing on the grid lies on both edges; one off it needs snap rounding.
-            exact = _on_segment(point, p1, p2) and _on_segment(point, q1, q2)
+            exact = on_segment(point, p1, p2) and on_segment(point, q1, q2)
             self.crossings.append(((a, ea), (b, eb), point, exact))
             # A crossing within a role is a meeting, whether or not a member put a vertex there.
             if (a < self.outers) == (b < self.outers):
@@ -106,7 +104,7 @@ class _Contacts:
         if link:
             self.links.add((min(a, b), max(a, b)))
 
-    def _walk(self, first: tuple[int, int], second: tuple[int, int], chains: list[_Chains]) -> None:
+    def _walk(self, first: tuple[int, int], second: tuple[int, int], chains: list[Chains]) -> None:
         """Meet every edge of one chain with each edge of the other whose box touches it."""
         (a, ca), (b, cb) = first, second
         (pa, fa, sa), (pb, fb, sb) = chains[a].chains[ca], chains[b].chains[cb]
@@ -133,18 +131,16 @@ class _Contacts:
                 eb = fb + k if sb == 1 else fb - k - 1
                 self._meet((a, ea, pa[i], pa[j]), (b, eb, pb[k], pb[m]))
 
-    def boxed(
-        self, chains: list[_Chains], members: Iterable[int], *, bounded: bool = False
-    ) -> bool:
+    def boxed(self, chains: list[Chains], members: Iterable[int], *, bounded: bool = False) -> bool:
         """Meet the edges of chains whose boxes touch; False when *bounded* and they overlap."""
-        boxes: list[_Box] = []
+        boxes: list[Box] = []
         owners: list[tuple[int, int]] = []
         for r in members:
             for c, (pts, _, _) in enumerate(chains[r].chains):
                 ya, yb = pts[0][1], pts[-1][1]
                 boxes.append((pts[0][0], pts[-1][0], min(ya, yb), max(ya, yb)))
                 owners.append((r, c))
-        pairs = _touching_boxes(boxes, bounded=bounded) if len(boxes) > 1 else []
+        pairs = touching_boxes(boxes, bounded=bounded) if len(boxes) > 1 else []
         for u, v in pairs or []:
             (a, c), (b, d) = owners[u], owners[v]
             # Snapping can bend a chain through a pixel by the joint, so the pair still meets.
@@ -152,7 +148,7 @@ class _Contacts:
                 self._walk(owners[u], owners[v], chains)
         return pairs is not None
 
-    def _touch(self, edge: _Edge, point: _Point, rings: list[int]) -> None:
+    def _touch(self, edge: Edge, point: Point, rings: list[int]) -> None:
         """Mark *point*, a vertex of *rings*, for insertion in *edge*, which it lies inside."""
         r = edge[0]
         for b in rings:
@@ -161,7 +157,7 @@ class _Contacts:
             if r < self.outers and r != b:
                 self.on[b].add(point)
 
-    def _share(self, point: _Point, rings: list[int]) -> None:
+    def _share(self, point: Point, rings: list[int]) -> None:
         """Record *point* as a vertex that the *rings* share."""
         self.meets[point].update(rings)
         outers = [r for r in rings if r < self.outers]
@@ -171,10 +167,10 @@ class _Contacts:
 
     def _column(
         self,
-        sweep: _Sweep,
-        points: list[_Point],
+        sweep: Sweep,
+        points: list[Point],
         walls: list[tuple[int, int, int, int]],
-        at: dict[_Point, list[int]],
+        at: dict[Point, list[int]],
     ) -> bool:
         """Move *sweep* to the *points* and upright *walls* of one x, and find what they touch."""
         x = points[0][0]
@@ -198,9 +194,9 @@ class _Contacts:
                 self._touch((r, k), p, at[p])
         return True
 
-    def shared(self, rings: list[_Ring], members: Iterable[int]) -> dict[_Point, list[int]]:
+    def shared(self, rings: list[Ring], members: Iterable[int]) -> dict[Point, list[int]]:
         """Record the vertices that rings share, and return the rings through each vertex."""
-        at: dict[_Point, list[int]] = defaultdict(list)
+        at: dict[Point, list[int]] = defaultdict(list)
         for r in members:
             ring = rings[r]
             for p in ring[:-1] if ring[0] == ring[-1] else ring:
@@ -210,7 +206,7 @@ class _Contacts:
                 self._share(p, rs)
         return at
 
-    def swept(self, rings: list[_Ring], members: Iterable[int]) -> bool:
+    def swept(self, rings: list[Ring], members: Iterable[int]) -> bool:
         """Find the contacts by a sweep from left to right; False when two edges cross.
 
         The sweep keeps the edges that cross the sweep line from bottom to top and tests
@@ -220,14 +216,14 @@ class _Contacts:
         members = list(members)
         at = self.shared(rings, members)
         walls: dict[int, list[tuple[int, int, int, int]]] = defaultdict(list)
-        sweep = _Sweep()
+        sweep = Sweep()
         for r in members:
             for k, (p, q) in enumerate(pairwise(rings[r])):
                 if p[0] == q[0]:
                     walls[p[0]].append((min(p[1], q[1]), max(p[1], q[1]), r, k))
                 else:
                     sweep.add(p, q, r, k)
-        columns: dict[int, list[_Point]] = defaultdict(list)
+        columns: dict[int, list[Point]] = defaultdict(list)
         for p in at:
             columns[p[0]].append(p)
         return all(
@@ -323,19 +319,19 @@ class _Graph:
     left turn: the edge nearest clockwise of the reversed one.
     """
 
-    def __init__(self, edges: list[tuple[_Point, _Point]]) -> None:
-        self.around: dict[_Point, list[_Point]] = defaultdict(list)
+    def __init__(self, edges: list[tuple[Point, Point]]) -> None:
+        self.around: dict[Point, list[Point]] = defaultdict(list)
         for p, q in edges:
             self.around[p].append(q)
             self.around[q].append(p)
-        self.slot: dict[tuple[_Point, _Point], int] = {}
+        self.slot: dict[tuple[Point, Point], int] = {}
         for p, ends in self.around.items():
             if len(ends) > 2:  # two ends are in cyclic order either way
-                _by_angle(p, ends)
+                by_angle(p, ends)
             for i, q in enumerate(ends):
                 self.slot[p, q] = i
-        self.face: dict[tuple[_Point, _Point], int] = {}
-        self.cycles: list[list[tuple[_Point, _Point]]] = []
+        self.face: dict[tuple[Point, Point], int] = {}
+        self.cycles: list[list[tuple[Point, Point]]] = []
         for first in self.slot:
             edge, cycle = first, []
             while edge not in self.face:
@@ -346,10 +342,10 @@ class _Graph:
             if cycle:
                 self.cycles.append(cycle)
 
-    def rings(self, bounding: set[tuple[_Point, _Point]]) -> list[_Ring]:
+    def rings(self, bounding: set[tuple[Point, Point]]) -> list[Ring]:
         """Simple rings of the *bounding* edges, each turning sharpest left where they meet."""
-        rings: list[_Ring] = []
-        seen: set[tuple[_Point, _Point]] = set()
+        rings: list[Ring] = []
+        seen: set[tuple[Point, Point]] = set()
         for first in self.slot:
             if first not in bounding or first in seen:
                 continue
@@ -362,17 +358,17 @@ class _Graph:
                 while (q, ends[i % len(ends)]) not in bounding:
                     i -= 1
                 edge = (q, ends[i % len(ends)])
-            rings += _split_at_repeats([*ring, ring[0]])
+            rings += split_at_repeats([*ring, ring[0]])
         return rings
 
 
-def _faces(paths: list[tuple[list[_Point], _State]], outside: _State) -> list[_Ring]:
+def faces(paths: list[tuple[list[Point], _State]], outside: _State) -> list[Ring]:
     """Rings around the filled faces of closed, noded *paths*, the filled side on the left.
 
     Crossing a path flips a face's state by the path's set, and *outside* is the state of
     the face left of the lowest vertex.  Rings that meet at a vertex come back apart.
     """
-    flips: dict[tuple[_Point, _Point], _State] = defaultdict(frozenset)
+    flips: dict[tuple[Point, Point], _State] = defaultdict(frozenset)
     for pts, change in paths:
         for p, q in pairwise(pts):
             if p != q:
@@ -381,7 +377,7 @@ def _faces(paths: list[tuple[list[_Point], _State]], outside: _State) -> list[_R
     graph = _Graph(list(flips))
     # Every neighbor of the lowest vertex lies right of it, so the last turns furthest left.
     low = min(graph.around)
-    _by_angle(low, ends := list(graph.around[low]))
+    by_angle(low, ends := list(graph.around[low]))
     state = {graph.face[low, ends[-1]]: outside}
     queue = list(state)
     for c in queue:
@@ -395,7 +391,7 @@ def _faces(paths: list[tuple[list[_Point], _State]], outside: _State) -> list[_R
     )
 
 
-def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_Point]:
+def noded_ring(ring: Ring, r: int, contacts: Contacts, kept: list[bool]) -> list[Point]:
     """*ring* with the points of kept rings on its edges, in order along each edge."""
     pts = [ring[0]]
     for k, (a, b) in enumerate(pairwise(ring)):
@@ -408,15 +404,15 @@ def _noded(ring: _Ring, r: int, contacts: _Contacts, kept: list[bool]) -> list[_
     return pts
 
 
-def _distinct(ways: list[_Ring], outers: int) -> tuple[list[_Ring], int, list[list[_Edge]]]:
+def _distinct(ways: list[Ring], outers: int) -> tuple[list[Ring], int, list[list[Edge]]]:
     """Each role's edges of *ways* once, as chains, the outer chains first.
 
     Also returns the number of outer chains and, for each way, the chain edge of each of
     its edges, so parallel copies of an edge share one.
     """
-    first: dict[tuple[bool, _Point, _Point], _Edge] = {}
-    chains: list[_Ring] = []
-    edges: list[list[_Edge]] = []
+    first: dict[tuple[bool, Point, Point], Edge] = {}
+    chains: list[Ring] = []
+    edges: list[list[Edge]] = []
     n = 0
     for w, way in enumerate(ways):
         role, chain, mine = w < outers, [way[0]], []
@@ -437,7 +433,7 @@ def _distinct(ways: list[_Ring], outers: int) -> tuple[list[_Ring], int, list[li
     return chains, n, edges
 
 
-def _node(ways: list[_Ring], outers: int) -> tuple[list[_Ring], bool]:
+def node_ways(ways: list[Ring], outers: int) -> tuple[list[Ring], bool]:
     """Split each of *ways* at the vertices of its role's ways that lie inside its edges.
 
     The first *outers* ways are outer and the rest inner.  Edges that cross stay whole for
@@ -447,13 +443,13 @@ def _node(ways: list[_Ring], outers: int) -> tuple[list[_Ring], bool]:
     parallel copies of an edge do not multiply them.
     """
     rings, n, edges = _distinct(ways, outers)
-    chains = [_Chains(ring) for ring in rings]
+    chains = [Chains(ring) for ring in rings]
     everyone = range(len(rings))
-    contacts = _Contacts(n)
+    contacts = Contacts(n)
     if not contacts.boxed(chains, everyone, bounded=True):
-        contacts = _Contacts(n)
+        contacts = Contacts(n)
         if not contacts.swept(rings, everyone):
-            contacts = _Contacts(n)
+            contacts = Contacts(n)
             contacts.boxed(chains, everyone)
     outer = [r < n for r in everyone]
     inner = [not o for o in outer]
@@ -470,17 +466,17 @@ def _node(ways: list[_Ring], outers: int) -> tuple[list[_Ring], bool]:
     noded = list(ways)
     for w, _ in contacts.splits:
         if noded[w] is ways[w]:
-            noded[w] = _noded(ways[w], w, contacts, outer if w < outers else inner)
+            noded[w] = noded_ring(ways[w], w, contacts, outer if w < outers else inner)
     return noded, apart
 
 
-def _over(edge: _Segment, rings: list[_Ring], shells: int, around: list[int | None]) -> int | None:
-    """The smallest shell around the face right above *edge* (see `_enclosing`)."""
+def _over(edge: Segment, rings: list[Ring], shells: int, around: list[int | None]) -> int | None:
+    """The smallest shell around the face right above *edge* (see `enclosing`)."""
     a, _, r, k = edge
     return r if r < shells and rings[r][k] == a else around[r]
 
 
-def _enclosing(rings: list[_Ring], shells: int) -> list[int | None] | None:
+def enclosing(rings: list[Ring], shells: int) -> list[int | None] | None:
     """The smallest of the first *shells* rings around each ring; None when two edges cross.
 
     Vertical edges are not swept, so a crossing with one goes unseen; callers pass noded
@@ -492,13 +488,13 @@ def _enclosing(rings: list[_Ring], shells: int) -> list[int | None] | None:
     lies in the edge's ring when the ring is a shell whose inside is above the edge, and
     else in the smallest shell around that ring, which the sweep has already found.
     """
-    sweep = _Sweep()
+    sweep = Sweep()
     for r, ring in enumerate(rings):
         for k, (p, q) in enumerate(pairwise(ring)):
             if p[0] != q[0]:
                 sweep.add(p, q, r, k)
     lows = [min(ring) for ring in rings]
-    firsts: dict[int, set[_Point]] = defaultdict(set)
+    firsts: dict[int, set[Point]] = defaultdict(set)
     for p in lows:
         firsts[p[0]].add(p)
     around: list[int | None] = [None] * len(rings)
@@ -517,8 +513,8 @@ def _enclosing(rings: list[_Ring], shells: int) -> list[int | None] | None:
 
 
 def _with_holes(
-    shells: list[tuple[_Ring, _Chains | None]], holes: list[_Ring], relation_id: int
-) -> list[list[_Ring]]:
+    shells: list[tuple[Ring, Chains | None]], holes: list[Ring], relation_id: int
+) -> list[list[Ring]]:
     """Give each hole to the smallest shell around it."""
     polygons = [[shell] for shell, _ in shells]
     if len(shells) == 1:
@@ -527,26 +523,26 @@ def _with_holes(
     # Twice the midpoint of each hole's first edge, which lies off every shell.
     points = [(h[0][0] + h[1][0], h[0][1] + h[1][1]) for h in holes]
     boxes = [
-        (2 * x0, 2 * x1, 2 * y0, 2 * y1) for x0, x1, y0, y1 in (_ring_box(s) for s, _ in shells)
+        (2 * x0, 2 * x1, 2 * y0, 2 * y1) for x0, x1, y0, y1 in (ring_box(s) for s, _ in shells)
     ]
     boxes += [(x, x, y, y) for x, y in points]
     owner: list[int | None] = [None] * len(holes)
     areas: dict[int, int] = {}
-    chains: dict[int, _Chains] = {}
-    pairs = _touching_boxes(boxes, bounded=True) if holes else []
+    chains: dict[int, Chains] = {}
+    pairs = touching_boxes(boxes, bounded=True) if holes else []
     if pairs is None:
         # Boxes that overlap heavily would take a quadratic number of containment tests.
         rings = [shell for shell, _ in shells]
-        if (around := _enclosing([*rings, *holes], len(rings))) is not None:
+        if (around := enclosing([*rings, *holes], len(rings))) is not None:
             owner, pairs = around[len(rings) :], []
-    for i, j in (_touching_boxes(boxes) if pairs is None else pairs) or []:
+    for i, j in (touching_boxes(boxes) if pairs is None else pairs) or []:
         s, h = min(i, j), max(i, j) - len(shells)
         if s >= len(shells) or h < 0:
             continue
         if s not in chains:
             shell, index = shells[s]
-            chains[s] = index or _Chains(shell)
-            areas[s] = abs(_area2(shell))
+            chains[s] = index or Chains(shell)
+            areas[s] = abs(area2(shell))
         if chains[s].contains(points[h], 2) and ((o := owner[h]) is None or areas[s] < areas[o]):
             owner[h] = s
     for hole, s in zip(holes, owner, strict=True):
@@ -557,7 +553,7 @@ def _with_holes(
     return polygons
 
 
-class _EvenOdd:
+class EvenOdd:
     """The even-odd fill of a relation's outer rings and the inner rings they hold.
 
     The outer rings cover the points inside an odd number of the rings of one block of
@@ -567,7 +563,7 @@ class _EvenOdd:
     every ring of every stitching lies in one block (see `_blocks`).
     """
 
-    def _covered(self, point: _Point, outers: list[int]) -> bool:
+    def _covered(self, point: Point, outers: list[int]) -> bool:
         """Whether *point*, off the outer rings, lies in the cover of the *outers*."""
         state: _State = frozenset()
         for o in outers:
@@ -588,26 +584,26 @@ class _EvenOdd:
         need only those.
         """
         everyone, n = range(len(self.rings)), self.outers
-        pairs = _touching_boxes(self.boxes, bounded=True) if len(self.rings) > 1 else []
-        self.contacts = _Contacts(n)
+        pairs = touching_boxes(self.boxes, bounded=True) if len(self.rings) > 1 else []
+        self.contacts = Contacts(n)
         if apart:
             self.contacts.shared(self.rings, everyone)
             self.swept = pairs is None
         elif pairs is None or not self.contacts.boxed(self.chains, everyone, bounded=True):
-            self.contacts = _Contacts(n)
+            self.contacts = Contacts(n)
             self.swept = self.contacts.swept(self.rings, everyone)
             if self.swept:
                 return [[] for _ in self.rings]
-            self.contacts = _Contacts(n)
+            self.contacts = Contacts(n)
             self.contacts.boxed(self.chains, everyone)
-            pairs = _touching_boxes(self.boxes) if len(self.rings) > 1 else []
+            pairs = touching_boxes(self.boxes) if len(self.rings) > 1 else []
         partners: list[list[int]] = [[] for _ in self.rings]
         for i, j in pairs or []:
             partners[i].append(j)
             partners[j].append(i)
         return partners
 
-    def _locate(self, members: list[int], points: list[_Point]) -> dict[_Point, _State]:
+    def _locate(self, members: list[int], points: list[Point]) -> dict[Point, _State]:
         """The state at each of *points* from the *members* rings that surround it.
 
         Each point lies off those rings, or is the lowest vertex of a group of them that
@@ -618,19 +614,19 @@ class _EvenOdd:
         top.  A point takes the state above the edge right below it.
         """
         rings, flip = self.rings, self.flip
-        sweep = _Sweep()
-        vertices: dict[int, set[_Point]] = defaultdict(set)
+        sweep = Sweep()
+        vertices: dict[int, set[Point]] = defaultdict(set)
         for r in members:
             for k, (p, q) in enumerate(pairwise(rings[r])):
                 vertices[p[0]].add(p)
                 if p[0] != q[0]:
                     sweep.add(p, q, r, k)
-        queries: dict[int, list[_Point]] = defaultdict(list)
+        queries: dict[int, list[Point]] = defaultdict(list)
         for p in points:
             queries[p[0]].append(p)
         outside: _State = frozenset()
-        above: dict[_Edge, _State] = {}
-        states: dict[_Point, _State] = {}
+        above: dict[Edge, _State] = {}
+        states: dict[Point, _State] = {}
         for x in sorted(vertices.keys() | queries.keys()):
             for *_, r, k in sweep.ends.get(x, ()):
                 del above[r, k]  # keeps one state per edge on the line
@@ -656,7 +652,7 @@ class _EvenOdd:
         # Only the vertices of an inner ring that touches an outer ring can lie apart.
         touching = {b for a, b in self.contacts.links if a < n <= b}
         touching.update(r for rs in meets.values() if min(rs) < n for r in rs)
-        crossed: dict[int, set[_Point]] = defaultdict(set)
+        crossed: dict[int, set[Point]] = defaultdict(set)
         for e, f, point, _ in self.contacts.crossings:
             # No vertex lies at a crossing, so the contact search cannot place it on an outer ring.
             outers = (o for o in self.partners[e[0]] if o < n)
@@ -667,7 +663,7 @@ class _EvenOdd:
             i: [
                 p
                 for a, p, b in zip([ring[-2], *ring[:-2]], ring[:-1], ring[1:], strict=True)
-                if p not in on[i] and (p in meets or not _on_segment(p, a, b))
+                if p not in on[i] and (p in meets or not on_segment(p, a, b))
             ]
             + [p for p in crossed[i] if p not in on[i]]
             if i in touching
@@ -688,8 +684,8 @@ class _EvenOdd:
 
     def __init__(
         self,
-        outers: list[_Ring],
-        inners: list[_Ring],
+        outers: list[Ring],
+        inners: list[Ring],
         relation_id: int,
         *,
         noded: bool = True,
@@ -698,11 +694,11 @@ class _EvenOdd:
         self.relation_id = relation_id
         self.outers = n = len(outers)
         self.rings = rings = [*outers, *inners]
-        self.chains = [_Chains(ring) for ring in rings]
-        self.boxes = [_ring_box(ring) for ring in rings]
+        self.chains = [Chains(ring) for ring in rings]
+        self.boxes = [ring_box(ring) for ring in rings]
         self.swept = False
         self.partners = self._find_contacts(apart=apart)
-        # Rings stitched from ways that `_node` has not split need it when a vertex of a role
+        # Rings stitched from ways that `node_ways` has not split need it when a vertex of a role
         # lies inside an edge of that role.
         splits = self.contacts.splits.items()
         self.renode = not noded and any(
@@ -726,7 +722,7 @@ class _EvenOdd:
         crossings = [c for c in self.contacts.crossings if kept[c[0][0]] and kept[c[1][0]]]
         # Rounding a crossing off the grid moves it, so the kept rings are snap rounded.
         if not all(exact for *_, exact in crossings):
-            self.contacts = _Contacts(n, crossings)
+            self.contacts = Contacts(n, crossings)
             self.contacts.boxed(self.chains, [r for r in range(len(rings)) if kept[r]])
         else:
             for e, f, point, _ in self.contacts.crossings:
@@ -741,7 +737,7 @@ class _EvenOdd:
             joins += [ms] if len(ms) > 1 else []
         return joins
 
-    def _outside(self, point: _Point, members: set[int]) -> _State:
+    def _outside(self, point: Point, members: set[int]) -> _State:
         """The state at *point*, off every ring in *members*, from the other kept rings."""
         state: _State = frozenset()
         for b in {b for a in members for b in self.partners[a]} - members:
@@ -761,10 +757,10 @@ class _EvenOdd:
                 groups[root].append(i)
         return list(groups.values()), {r for pair in pairs for r in pair}
 
-    def polygons(self) -> list[list[_Ring]]:
+    def polygons(self) -> list[list[Ring]]:
         """Polygons, shell first, of the fill."""
-        shells: list[tuple[_Ring, _Chains | None]] = []
-        holes: list[_Ring] = []
+        shells: list[tuple[Ring, Chains | None]] = []
+        holes: list[Ring] = []
         groups, linked = self._groups()
         outside = None
         if self.swept:
@@ -778,19 +774,20 @@ class _EvenOdd:
                 ring = self.rings[r]
                 state = self._outside(ring[0], {r}) if outside is None else outside[k]
                 if _filled(state) != _filled(inside := state ^ self.flip[r]):
-                    ccw = _area2(ring) > 0
+                    ccw = area2(ring) > 0
                     if _filled(inside):
                         shells.append((ring if ccw else ring[::-1], self.chains[r]))
                     else:
                         holes.append(ring[::-1] if ccw else ring)
                 continue
             paths = [
-                (_noded(self.rings[r], r, self.contacts, self.kept), self.flip[r]) for r in members
+                (noded_ring(self.rings[r], r, self.contacts, self.kept), self.flip[r])
+                for r in members
             ]
             low = min(p for pts, _ in paths for p in pts)
             state = self._outside(low, set(members)) if outside is None else outside[k]
-            for loop in _faces(paths, state):
-                area = _area2(loop)
+            for loop in faces(paths, state):
+                area = area2(loop)
                 if area > 0:
                     shells.append((loop, None))
                 elif area < 0:
@@ -798,7 +795,7 @@ class _EvenOdd:
         return _with_holes(shells, holes, self.relation_id)
 
 
-def _polygon_geometry(polygons: list[list[_Ring]]) -> dict[str, Any] | None:
+def polygon_geometry(polygons: list[list[Ring]]) -> dict[str, Any] | None:
     """A Polygon or MultiPolygon of grid *polygons* in degrees; None when there are none."""
     # Dividing by 1e7 gives back each input float of at most 7 decimals.
     coordinates = [

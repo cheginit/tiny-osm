@@ -10,64 +10,64 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tiny_osm._fill import _enclosing, _EvenOdd
+from tiny_osm._fill import EvenOdd, enclosing
 from tiny_osm._geojson import (
-    _is_area,
-    _node_to_feature,
-    _relation_to_feature,
-    _signed_area,
-    _way_to_feature,
     elements_to_features,
+    is_area,
+    node_to_feature,
+    relation_to_feature,
+    signed_area,
+    way_to_feature,
 )
-from tiny_osm._grid import _area2, _is_closed
-from tiny_osm._index import _Chains
-from tiny_osm._stitch import _assemble_rings
+from tiny_osm._grid import area2, is_closed
+from tiny_osm._index import Chains
+from tiny_osm._stitch import assemble_rings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 # ---------------------------------------------------------------------------
-# _is_area - the closed-way-is-area heuristic
+# is_area - the closed-way-is-area heuristic
 # ---------------------------------------------------------------------------
 
 
 class TestIsArea:
     def test_area_yes_is_polygon(self):
-        assert _is_area({"highway": "pedestrian", "area": "yes"})
+        assert is_area({"highway": "pedestrian", "area": "yes"})
 
     def test_area_no_overrides_area_keys(self):
         # Explicit area=no wins even if `natural` or `landuse` is present
-        assert not _is_area({"natural": "water", "area": "no"})
+        assert not is_area({"natural": "water", "area": "no"})
 
     def test_natural_water_is_polygon(self):
-        assert _is_area({"natural": "water"})
+        assert is_area({"natural": "water"})
 
     def test_natural_coastline_is_line(self):
-        assert not _is_area({"natural": "coastline"})
+        assert not is_area({"natural": "coastline"})
 
     def test_waterway_river_is_line_even_when_closed(self):
         # Riverbanks drawn as closed ways are still lines unless tagged otherwise
-        assert not _is_area({"waterway": "river"})
+        assert not is_area({"waterway": "river"})
 
     def test_area_tag_beside_a_line_value_is_polygon(self):
-        assert _is_area({"natural": "water", "waterway": "river"})
-        assert _is_area({"building": "yes", "natural": "cliff"})
+        assert is_area({"natural": "water", "waterway": "river"})
+        assert is_area({"building": "yes", "natural": "cliff"})
 
     def test_waterway_riverbank_is_polygon(self):
         # riverbank/dock/boatyard are area-valued `waterway` types
-        assert _is_area({"waterway": "riverbank"})
+        assert is_area({"waterway": "riverbank"})
 
     def test_building_is_polygon(self):
-        assert _is_area({"building": "yes"})
+        assert is_area({"building": "yes"})
 
     def test_landuse_basin_is_polygon(self):
-        assert _is_area({"landuse": "basin"})
+        assert is_area({"landuse": "basin"})
 
     def test_highway_residential_is_line(self):
-        assert not _is_area({"highway": "residential"})
+        assert not is_area({"highway": "residential"})
 
     def test_empty_tags_is_line(self):
-        assert not _is_area({})
+        assert not is_area({})
 
     @pytest.mark.parametrize(
         "tags",
@@ -84,7 +84,7 @@ class TestIsArea:
         ],
     )
     def test_polygon_features_table_areas(self, tags):
-        assert _is_area(tags)
+        assert is_area(tags)
 
     @pytest.mark.parametrize(
         "tags",
@@ -100,38 +100,38 @@ class TestIsArea:
         ],
     )
     def test_polygon_features_table_lines(self, tags):
-        assert not _is_area(tags)
+        assert not is_area(tags)
 
 
 # ---------------------------------------------------------------------------
-# _is_closed - ring closure detection
+# is_closed - ring closure detection
 # ---------------------------------------------------------------------------
 
 
 class TestIsClosed:
     def test_fewer_than_three_distinct_points_is_not_a_ring(self):
-        assert not _is_closed([[0, 0], [1, 0], [1, 0], [0, 0]])
+        assert not is_closed([[0, 0], [1, 0], [1, 0], [0, 0]])
 
     def test_closed_square(self):
-        assert _is_closed([[0, 0], [1, 0], [1, 1], [0, 0]])
+        assert is_closed([[0, 0], [1, 0], [1, 1], [0, 0]])
 
     def test_open_line(self):
-        assert not _is_closed([[0, 0], [1, 0], [2, 0]])
+        assert not is_closed([[0, 0], [1, 0], [2, 0]])
 
     def test_too_few_points(self):
         # Three points can't close into a valid ring
-        assert not _is_closed([[0, 0], [1, 0], [0, 0]])
+        assert not is_closed([[0, 0], [1, 0], [0, 0]])
 
 
 # ---------------------------------------------------------------------------
-# _node_to_feature
+# node_to_feature
 # ---------------------------------------------------------------------------
 
 
 class TestNodeToFeature:
     def test_untagged_node_is_dropped(self):
         node = {"type": "node", "id": 1, "lat": 30.25, "lon": -97.75}
-        assert _node_to_feature(node) is None
+        assert node_to_feature(node) is None
 
     def test_tagged_node_becomes_point(self):
         node = {
@@ -141,7 +141,7 @@ class TestNodeToFeature:
             "lon": -97.75,
             "tags": {"highway": "traffic_signals"},
         }
-        feat = _node_to_feature(node)
+        feat = node_to_feature(node)
         assert feat is not None
         assert feat["type"] == "Feature"
         assert feat["id"] == "node/42"
@@ -158,12 +158,12 @@ class TestNodeToFeature:
             "lon": 0,
             "tags": {"osm_id": "7", "osm_type": "x"},
         }
-        props = _node_to_feature(node)["properties"]  # pyright: ignore[reportOptionalSubscript]
+        props = node_to_feature(node)["properties"]  # pyright: ignore[reportOptionalSubscript]
         assert (props["osm_type"], props["osm_id"]) == ("node", 42)
 
 
 # ---------------------------------------------------------------------------
-# _way_to_feature
+# way_to_feature
 # ---------------------------------------------------------------------------
 
 
@@ -179,7 +179,7 @@ def _way(*pts: tuple[float, float], way_id: int = 1, tags: dict[str, str] | None
 class TestWayToFeature:
     def test_open_way_becomes_linestring(self):
         w = _way((-97.75, 30.25), (-97.74, 30.26), tags={"highway": "residential"})
-        feat = _way_to_feature(w)
+        feat = way_to_feature(w)
         assert feat is not None
         assert feat["geometry"]["type"] == "LineString"
         assert feat["geometry"]["coordinates"] == [[-97.75, 30.25], [-97.74, 30.26]]
@@ -193,7 +193,7 @@ class TestWayToFeature:
             (0.0, 0.0),
             tags={"natural": "water"},
         )
-        feat = _way_to_feature(w)
+        feat = way_to_feature(w)
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
         # Polygon coordinates are [[ring], ...] - nested one level
@@ -208,21 +208,21 @@ class TestWayToFeature:
             (0.0, 0.0),
             tags={"highway": "residential"},
         )
-        feat = _way_to_feature(w)
+        feat = way_to_feature(w)
         assert feat is not None
         assert feat["geometry"]["type"] == "LineString"
 
     def test_empty_geometry_is_dropped(self):
         w = {"type": "way", "id": 1, "tags": {"highway": "residential"}, "geometry": []}
-        assert _way_to_feature(w) is None
+        assert way_to_feature(w) is None
 
     def test_single_point_way_is_dropped(self):
         w = _way((0.0, 0.0), tags={"highway": "residential"})
-        assert _way_to_feature(w) is None
+        assert way_to_feature(w) is None
 
 
 # ---------------------------------------------------------------------------
-# _relation_to_feature - multipolygon assembly end-to-end
+# relation_to_feature - multipolygon assembly end-to-end
 # ---------------------------------------------------------------------------
 
 
@@ -241,20 +241,20 @@ def _member(role: str, coords: list[tuple[float, float]], *, ref: int = 0) -> di
 
 
 # ---------------------------------------------------------------------------
-# _assemble_rings - multipolygon ring stitching
+# assemble_rings - multipolygon ring stitching
 # ---------------------------------------------------------------------------
 
 
 class TestAssembleRings:
     def test_already_closed_ring_passes_through(self):
         ring = [(0, 0), (1, 0), (1, 1), (0, 0)]
-        assert _assemble_rings([ring]) == [ring]
+        assert assemble_rings([ring]) == [ring]
 
     def test_two_fragments_forward_stitch(self):
         # Two half-rings that share endpoints: (0,0)->(1,0)->(1,1) and (1,1)->(0,1)->(0,0)
         a = [(0, 0), (1, 0), (1, 1)]
         b = [(1, 1), (0, 1), (0, 0)]
-        rings = _assemble_rings([a, b])
+        rings = assemble_rings([a, b])
         assert len(rings) == 1
         assert rings[0][0] == rings[0][-1] == (0, 0)
         assert len(rings[0]) == 5
@@ -263,7 +263,7 @@ class TestAssembleRings:
         # b starts at the wrong end and needs to be reversed
         a = [(0, 0), (1, 0), (1, 1)]
         b_reversed = [(0, 0), (0, 1), (1, 1)]  # needs reversal to chain onto a
-        rings = _assemble_rings([a, b_reversed])
+        rings = assemble_rings([a, b_reversed])
         assert rings == [[(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]]
 
     def test_four_fragments_close_square(self):
@@ -271,14 +271,14 @@ class TestAssembleRings:
         b = [(1, 0), (1, 1)]
         c = [(1, 1), (0, 1)]
         d = [(0, 1), (0, 0)]
-        rings = _assemble_rings([a, b, c, d])
+        rings = assemble_rings([a, b, c, d])
         assert rings == [[(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]]
 
     def test_fragments_listed_out_of_order_close(self):
         a = [(1, 0), (1, 1), (0, 1)]
         b = [(0, 0), (1, 0)]  # touches a's head
         c = [(0, 1), (0, 0)]
-        rings = _assemble_rings([a, b, c])
+        rings = assemble_rings([a, b, c])
         assert rings == [[(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]]
 
     def test_rings_sharing_a_vertex_stay_separate(self):
@@ -287,7 +287,7 @@ class TestAssembleRings:
         c = [(0, 0), (-1, 0), (-1, -1)]
         b = [(1, 1), (0, 1), (0, 0)]
         d = [(-1, -1), (0, -1), (0, 0)]
-        rings = _assemble_rings([a, c, b, d])
+        rings = assemble_rings([a, c, b, d])
         assert rings == [
             [(-1, -1), (0, -1), (0, 0), (-1, 0), (-1, -1)],
             [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)],
@@ -301,14 +301,14 @@ class TestAssembleRings:
         s = [(-1, -1), (0, -1), (0, 0)]
         q1 = [(0, 0), (1, 0)]
         q2 = [(1, 0), (1, 1)]
-        rings = _assemble_rings([p, r, s, q1, q2])
+        rings = assemble_rings([p, r, s, q1, q2])
         assert len(rings) == 2
         assert all(len(ring) == 5 and ring[0] == ring[-1] for ring in rings)
         assert all(len({tuple(pt) for pt in ring}) == 4 for ring in rings)
 
     def test_closed_way_through_a_vertex_twice_is_split(self):
         figure8 = [(0, 0), (1, 0), (1, 1), (2, 1), (2, 2), (1, 2), (1, 1), (0, 1), (0, 0)]
-        assert sorted(_assemble_rings([figure8])) == [
+        assert sorted(assemble_rings([figure8])) == [
             [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)],
             [(1, 1), (2, 1), (2, 2), (1, 2), (1, 1)],
         ]
@@ -316,10 +316,10 @@ class TestAssembleRings:
     def test_loop_nested_in_its_sibling_becomes_a_hole(self):
         way = [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0), (1, 2), (2, 1), (0, 0)]
         rel = {"type": "relation", "id": 2, "tags": {"type": "multipolygon"}}
-        feat = _relation_to_feature({**rel, "members": [_member("outer", way)]})
+        feat = relation_to_feature({**rel, "members": [_member("outer", way)]})
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
-        assert [abs(_signed_area(r)) for r in feat["geometry"]["coordinates"]] == [16, 1.5]
+        assert [abs(signed_area(r)) for r in feat["geometry"]["coordinates"]] == [16, 1.5]
 
     @pytest.mark.parametrize(
         ("self_touching", "between", "expected"),
@@ -338,11 +338,11 @@ class TestAssembleRings:
         if self_touching == "inner":
             members.append(_member("outer", [(-5, -5), (15, -5), (15, 15), (-5, 15), (-5, -5)]))
         rel = {"type": "relation", "id": 2, "tags": {"type": "multipolygon"}}
-        feat = _relation_to_feature({**rel, "members": members})
+        feat = relation_to_feature({**rel, "members": members})
         assert feat is not None
         assert feat["geometry"]["type"] == "MultiPolygon"
         areas = [
-            [abs(_signed_area(r)) for r in polygon] for polygon in feat["geometry"]["coordinates"]
+            [abs(signed_area(r)) for r in polygon] for polygon in feat["geometry"]["coordinates"]
         ]
         assert sorted(areas) == sorted(expected)
 
@@ -352,25 +352,25 @@ class TestAssembleRings:
         b, c = [x + 1.0 * scale, y + 0.3 * scale], [x + 0.2 * scale, y + 0.9 * scale]
         (ax, ay), (bx, by) = [b[0] - x, b[1] - y], [c[0] - x, c[1] - y]
         expected = abs(ax * by - ay * bx) / 2
-        assert abs(_signed_area([[x, y], b, c, [x, y]])) == pytest.approx(expected, rel=1e-9, abs=0)
+        assert abs(signed_area([[x, y], b, c, [x, y]])) == pytest.approx(expected, rel=1e-9, abs=0)
 
     def test_back_and_forth_fragments_make_no_ring(self):
-        assert _assemble_rings([[(0, 0), (1, 0)], [(1, 0), (0, 0)]]) == []
+        assert assemble_rings([[(0, 0), (1, 0)], [(1, 0), (0, 0)]]) == []
 
     def test_dangling_fragment_is_dropped(self):
         # Single unclosable segment produces no ring
         a = [(0, 0), (1, 0)]
-        assert _assemble_rings([a]) == []
+        assert assemble_rings([a]) == []
 
     def test_two_disjoint_rings(self):
         ring1 = [(0, 0), (1, 0), (1, 1), (0, 0)]
         ring2 = [(10, 10), (11, 10), (11, 11), (10, 10)]
-        rings = _assemble_rings([ring1, ring2])
+        rings = assemble_rings([ring1, ring2])
         assert len(rings) == 2
 
 
 # ---------------------------------------------------------------------------
-# _Chains - point tests against a ring
+# Chains - point tests against a ring
 # ---------------------------------------------------------------------------
 
 
@@ -379,19 +379,19 @@ class TestRingContainsPoint:
         return [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]
 
     def test_point_inside(self):
-        assert _Chains(self._square()).contains([5, 5])
+        assert Chains(self._square()).contains([5, 5])
 
     def test_point_outside(self):
-        assert not _Chains(self._square()).contains([15, 5])
+        assert not Chains(self._square()).contains([15, 5])
 
     def test_point_far_outside(self):
-        assert not _Chains(self._square()).contains([-5, -5])
+        assert not Chains(self._square()).contains([-5, -5])
 
     def test_point_level_with_a_vertex(self):
         # The ray from (2, 1) passes through the vertex (2, 2) of this triangle.
         triangle = [[0, 0], [4, 0], [2, 2], [0, 0]]
-        assert _Chains(triangle).contains([2, 1])
-        assert not _Chains(triangle).contains([2, 3])
+        assert Chains(triangle).contains([2, 1])
+        assert not Chains(triangle).contains([2, 3])
 
 
 class TestRelationToFeature:
@@ -402,7 +402,7 @@ class TestRelationToFeature:
             "tags": {"type": "route"},
             "members": [],
         }
-        assert _relation_to_feature(rel) is None
+        assert relation_to_feature(rel) is None
 
     def test_boundary_relation_becomes_polygon(self):
         # Admin and protected-area boundaries carry outer ways plus label and subarea members.
@@ -415,7 +415,7 @@ class TestRelationToFeature:
             "tags": {"type": "boundary", "boundary": "administrative", "admin_level": "8"},
             "members": [west, label, east],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
         assert feat["properties"]["admin_level"] == "8"
@@ -431,7 +431,7 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "natural": "water"},
             "members": [outer],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
         assert feat["id"] == "relation/5"
@@ -442,7 +442,7 @@ class TestRelationToFeature:
         clockwise_outer = _member("outer", [(0, 0), (0, 20), (20, 20), (20, 0), (0, 0)])
         ccw_inner = _member("inner", [(5, 5), (7, 5), (7, 7), (5, 7), (5, 5)])
         rel = {"type": "relation", "id": 3, "tags": {"type": "multipolygon"}}
-        feat = _relation_to_feature({**rel, "members": [clockwise_outer, ccw_inner]})
+        feat = relation_to_feature({**rel, "members": [clockwise_outer, ccw_inner]})
         assert feat is not None
         shell, hole = feat["geometry"]["coordinates"]
         assert shell == [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]
@@ -453,7 +453,7 @@ class TestRelationToFeature:
             "tags": {"building": "yes"},
             "geometry": [{"lat": y, "lon": x} for x, y in [(0, 0), (0, 1), (1, 1), (0, 0)]],
         }
-        polygon = _way_to_feature(way)["geometry"]["coordinates"]  # pyright: ignore[reportOptionalSubscript]
+        polygon = way_to_feature(way)["geometry"]["coordinates"]  # pyright: ignore[reportOptionalSubscript]
         assert polygon == [[[0, 0], [1, 1], [0, 1], [0, 0]]]
 
     @pytest.mark.parametrize(
@@ -473,15 +473,15 @@ class TestRelationToFeature:
         outer = _member("outer", [*shell, shell[0]])
         inner = _member("inner", [*hole, hole[0]])
         rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
-        feat = _relation_to_feature({**rel, "members": [outer, inner]})
+        feat = relation_to_feature({**rel, "members": [outer, inner]})
         assert feat is not None
-        assert [abs(_signed_area(r)) for r in feat["geometry"]["coordinates"]] == [area]
+        assert [abs(signed_area(r)) for r in feat["geometry"]["coordinates"]] == [area]
 
     def test_hole_on_shell_edge_becomes_a_notch(self):
         outer = _member("outer", [(0, 0), (1, 0), (2, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
         inner = _member("inner", [(1, 0), (2, 0), (2, 1), (1, 1), (1, 0)])
         rel = {"type": "relation", "id": 8, "tags": {"type": "multipolygon"}}
-        feat = _relation_to_feature({**rel, "members": [outer, inner]})
+        feat = relation_to_feature({**rel, "members": [outer, inner]})
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
         (ring,) = feat["geometry"]["coordinates"]
@@ -490,7 +490,7 @@ class TestRelationToFeature:
         assert {tuple(p) for p in ring} == {
             (0, 0), (1, 0), (1, 1), (2, 1), (2, 0), (4, 0), (4, 4), (0, 4)
         }  # fmt: skip
-        assert abs(_signed_area(ring)) == 15
+        assert abs(signed_area(ring)) == 15
 
     @pytest.mark.parametrize(
         ("holes", "area"),
@@ -514,10 +514,10 @@ class TestRelationToFeature:
         outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
         inners = [_member("inner", [*h, h[0]], ref=i + 1) for i, h in enumerate(holes)]
         rel = {"type": "relation", "id": 14, "tags": {"type": "multipolygon"}}
-        feat = _relation_to_feature({**rel, "members": [outer, *inners]})
+        feat = relation_to_feature({**rel, "members": [outer, *inners]})
         assert feat is not None
         _, hole = feat["geometry"]["coordinates"]
-        assert _signed_area(hole) == -area
+        assert signed_area(hole) == -area
 
     @pytest.mark.parametrize("reverse", [False, True])
     def test_hole_beside_a_notch_joins_it_in_either_order(self, reverse):
@@ -526,10 +526,10 @@ class TestRelationToFeature:
         outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
         holes = [beside, on_shell] if reverse else [on_shell, beside]
         rel = {"type": "relation", "id": 15, "tags": {"type": "multipolygon"}}
-        feat = _relation_to_feature({**rel, "members": [outer, *holes]})
+        feat = relation_to_feature({**rel, "members": [outer, *holes]})
         assert feat is not None
         (ring,) = feat["geometry"]["coordinates"]
-        assert _signed_area(ring) == 14
+        assert signed_area(ring) == 14
 
     def test_hole_with_every_vertex_on_the_cut_shell_is_cut(self):
         # Cutting the first hole puts (3, 3), the second's last free vertex, on the shell.
@@ -537,10 +537,10 @@ class TestRelationToFeature:
         first = _member("inner", [(3, 1), (4, 1), (4, 3), (3, 3), (3, 1)], ref=1)
         second = _member("inner", [(0, 3), (3, 3), (3, 4), (0, 4), (0, 3)], ref=2)
         rel = {"type": "relation", "id": 16, "tags": {"type": "multipolygon"}}
-        feat = _relation_to_feature({**rel, "members": [outer, first, second]})
+        feat = relation_to_feature({**rel, "members": [outer, first, second]})
         assert feat is not None
         assert feat["geometry"]["type"] == "MultiPolygon"
-        assert sorted(_signed_area(p[0]) for p in feat["geometry"]["coordinates"]) == [1, 10]
+        assert sorted(signed_area(p[0]) for p in feat["geometry"]["coordinates"]) == [1, 10]
 
     def test_multipolygon_with_inner_hole(self):
         # Outer 20x20 square, inner 2x2 hole fully contained
@@ -558,7 +558,7 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "landuse": "basin"},
             "members": [outer, inner],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
         # Two rings: [outer, inner]
@@ -579,7 +579,7 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "natural": "water"},
             "members": [outer_a, outer_b],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert feat["geometry"]["type"] == "MultiPolygon"
         assert len(feat["geometry"]["coordinates"]) == 2
@@ -597,7 +597,7 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "natural": "water"},
             "members": [lake, island, island_hole, pond],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         polygons = feat["geometry"]["coordinates"]
         by_shell = {tuple(poly[0][0]): [ring[0] for ring in poly[1:]] for poly in polygons}
@@ -613,7 +613,7 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "natural": "water"},
             "members": [outer, inner],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert len(feat["geometry"]["coordinates"]) == 2
 
@@ -628,10 +628,10 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "natural": "water"},
             "members": [lake, _member("inner", ring), _member("outer", ring)],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
-        assert [_signed_area(r) for r in feat["geometry"]["coordinates"]] == [100]
+        assert [signed_area(r) for r in feat["geometry"]["coordinates"]] == [100]
 
     def test_member_with_another_role_is_ignored(self):
         outer = _member("outer", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
@@ -642,7 +642,7 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "natural": "water"},
             "members": [outer, other],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
 
@@ -653,7 +653,7 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "natural": "water"},
             "members": [_member("", [(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
 
@@ -669,7 +669,7 @@ class TestRelationToFeature:
             "tags": {"type": "multipolygon", "natural": "water"},
             "members": [a, b, c, d],
         }
-        feat = _relation_to_feature(rel)
+        feat = relation_to_feature(rel)
         assert feat is not None
         assert feat["geometry"]["type"] == "Polygon"
 
@@ -886,7 +886,7 @@ def test_hole_vertex_beside_a_sloping_shell_edge_stays_a_hole():
     outer = _member("outer", [(0, 0), (0.9, 1.5), (0, 1.5), (0, 0)])
     inner = _member("inner", [(0.3, 0.5), (0.3, 1.275), (0.09, 1.305), (0.3, 0.5)], ref=1)
     rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": [outer, inner]}
-    feature = _relation_to_feature(rel)
+    feature = relation_to_feature(rel)
     assert feature is not None
     assert len(feature["geometry"]["coordinates"]) == 2
 
@@ -896,10 +896,10 @@ def test_hole_on_a_sloping_shell_edge_becomes_a_notch():
     outer = _member("outer", [(0, 0), (0.3, 0), (0.3, 0.7), (0, 0)])
     inner = _member("inner", [(0.03, 0.07), (0.06, 0.14), (0.06, 0.07), (0.03, 0.07)], ref=1)
     rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": [outer, inner]}
-    feature = _relation_to_feature(rel)
+    feature = relation_to_feature(rel)
     assert feature is not None
     (ring,) = feature["geometry"]["coordinates"]
-    assert _signed_area(ring) == pytest.approx(0.105 - 0.00105)
+    assert signed_area(ring) == pytest.approx(0.105 - 0.00105)
 
 
 def _grows_linearly(run: Callable[[int], float], n: int) -> None:
@@ -925,7 +925,7 @@ def test_large_relation_assembles_in_linear_time():
         members.append(_member("inner", hole, ref=len(members)))
         rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
         start = time.perf_counter()
-        feature = _relation_to_feature(rel)
+        feature = relation_to_feature(rel)
         elapsed = time.perf_counter() - start
         assert feature is not None
         assert len(feature["geometry"]["coordinates"]) == 2
@@ -945,7 +945,7 @@ def test_hole_on_a_dense_horizontal_shell_edge_cuts_in_linear_time():
         outer = _member("outer", [*bottom, (1, 1), (0, 1), (0, 0)])
         rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}}
         start = time.perf_counter()
-        feature = _relation_to_feature({**rel, "members": [outer, _member("inner", hole, ref=1)]})
+        feature = relation_to_feature({**rel, "members": [outer, _member("inner", hole, ref=1)]})
         elapsed = time.perf_counter() - start
         assert feature is not None
         assert len(feature["geometry"]["coordinates"]) == 1
@@ -964,7 +964,7 @@ def test_many_ways_at_one_endpoint_stitch_in_linear_time():
             q = (i + 1.0, 1.0)
             ways += [[q, (i + 0.5, 2.0), (0.0, 0.0)], [(0.0, 0.0), (i + 0.5, 0.5), q]]
         start = time.perf_counter()
-        rings = _assemble_rings(ways)
+        rings = assemble_rings(ways)
         elapsed = time.perf_counter() - start
         assert len(rings) == n
         return elapsed
@@ -978,7 +978,7 @@ def _timed(outers: list, inners: list) -> tuple[list, float]:
     members += [_member("inner", r, ref=len(members) + i) for i, r in enumerate(inners)]
     rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
     start = time.perf_counter()
-    feature = _relation_to_feature(rel)
+    feature = relation_to_feature(rel)
     elapsed = time.perf_counter() - start
     assert feature is not None
     geometry = feature["geometry"]
@@ -1011,11 +1011,11 @@ def test_holes_of_two_shells_sharing_an_edge_stay_apart():
     left_hole = _member("inner", [(2, 0), (2, 2), (1, 1), (2, 0)], ref=3)
     right_hole = _member("inner", [(2, 0), (3, 1), (2, 2), (2, 0)], ref=4)
     rel = {"type": "relation", "id": 17, "tags": {"type": "multipolygon"}}
-    feat = _relation_to_feature({**rel, "members": [left, right, left_hole, right_hole]})
+    feat = relation_to_feature({**rel, "members": [left, right, left_hole, right_hole]})
     assert feat is not None
     polygons = feat["geometry"]["coordinates"]
     assert [len(p) for p in polygons] == [1, 1]
-    assert sum(_signed_area(p[0]) for p in polygons) == 6
+    assert sum(signed_area(p[0]) for p in polygons) == 6
 
 
 def test_holes_filling_their_shell_leave_only_the_island():
@@ -1024,10 +1024,10 @@ def test_holes_filling_their_shell_leave_only_the_island():
     right = _member("inner", [(2, 0), (4, 0), (4, 2), (2, 2), (2, 0)], ref=3)
     island = _member("outer", [(0.5, 0.5), (1.5, 0.5), (1.5, 1.5), (0.5, 1.5), (0.5, 0.5)], ref=4)
     rel = {"type": "relation", "id": 18, "tags": {"type": "multipolygon"}}
-    feat = _relation_to_feature({**rel, "members": [shell, left, right, island]})
+    feat = relation_to_feature({**rel, "members": [shell, left, right, island]})
     assert feat is not None
     assert feat["geometry"]["type"] == "Polygon"
-    assert [_signed_area(r) for r in feat["geometry"]["coordinates"]] == [1]
+    assert [signed_area(r) for r in feat["geometry"]["coordinates"]] == [1]
 
 
 @pytest.mark.xdist_group("timing")
@@ -1046,7 +1046,7 @@ def test_holes_around_gaps_merge_in_linear_time():
         small = [[(x / 100, y / 100) for x, y in r] for r in [shell, *holes]]
         polygons, elapsed = _timed(small[:1], small[1:])
         assert sorted(len(p) for p in polygons) == [1] * k + [2]
-        areas = sorted(_signed_area(p[0]) * 1e4 for p in polygons)
+        areas = sorted(signed_area(p[0]) * 1e4 for p in polygons)
         assert areas == pytest.approx([1] * k + [(2 * k + 3) * 5])
         return elapsed
 
@@ -1059,10 +1059,10 @@ def test_flat_hole_on_a_cut_shell_edge_keeps_the_shell():
     notch = _member("inner", [(1, 0), (3, 0), (3, 2), (1, 2), (1, 0)], ref=1)
     flat = _member("inner", [(1, 0), (1, 4), (1, 2), (1, 0)], ref=2)
     rel = {"type": "relation", "id": 19, "tags": {"type": "multipolygon"}}
-    feat = _relation_to_feature({**rel, "members": [outer, notch, flat]})
+    feat = relation_to_feature({**rel, "members": [outer, notch, flat]})
     assert feat is not None
     (ring,) = feat["geometry"]["coordinates"]
-    assert _signed_area(ring) == 12
+    assert signed_area(ring) == 12
 
 
 @pytest.mark.xdist_group("timing")
@@ -1076,7 +1076,7 @@ def test_hole_on_a_dense_edge_beside_a_long_sloping_edge_cuts_fast():
         outer = _member("outer", [*bottom, (1, 1), (0, 0)])
         rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}}
         start = time.perf_counter()
-        feature = _relation_to_feature({**rel, "members": [outer, _member("inner", hole, ref=1)]})
+        feature = relation_to_feature({**rel, "members": [outer, _member("inner", hole, ref=1)]})
         elapsed = time.perf_counter() - start
         assert feature is not None
         assert len(feature["geometry"]["coordinates"]) == 1
@@ -1097,11 +1097,11 @@ def test_holes_merge_only_with_holes_of_their_own_shell(order):
     ]
     inners = [_member("inner", holes[i], ref=3 + i) for i in order]
     rel = {"type": "relation", "id": 20, "tags": {"type": "multipolygon"}}
-    feat = _relation_to_feature({**rel, "members": [left, right, *inners]})
+    feat = relation_to_feature({**rel, "members": [left, right, *inners]})
     assert feat is not None
     polygons = feat["geometry"]["coordinates"]
     assert [len(p) for p in polygons] == [1, 1]
-    assert [_signed_area(p[0]) for p in polygons] == [11, 11]
+    assert [signed_area(p[0]) for p in polygons] == [11, 11]
 
 
 @pytest.mark.parametrize(
@@ -1115,12 +1115,12 @@ def test_hole_touching_its_shell_at_points_splits_the_shell(holes):
     outer = _member("outer", [(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)])
     inners = [_member("inner", h, ref=i + 1) for i, h in enumerate(holes)]
     rel = {"type": "relation", "id": 21, "tags": {"type": "multipolygon"}}
-    feat = _relation_to_feature({**rel, "members": [outer, *inners]})
+    feat = relation_to_feature({**rel, "members": [outer, *inners]})
     assert feat is not None
     polygons = feat["geometry"]["coordinates"]
     assert [len(p) for p in polygons] == [1, 1, 1, 1]
     assert [len(p[0]) for p in polygons] == [4, 4, 4, 4]
-    assert [_signed_area(p[0]) for p in polygons] == [2, 2, 2, 2]
+    assert [signed_area(p[0]) for p in polygons] == [2, 2, 2, 2]
 
 
 @pytest.mark.parametrize("order", list(permutations(range(3))))
@@ -1132,12 +1132,12 @@ def test_hole_with_vertices_inside_touching_its_shell_at_points_splits_it(order)
         _member("inner", [(2, 4), (0, 2), (1, 1), (2, 0)], ref=2),
     ]
     rel = {"type": "relation", "id": 23, "tags": {"type": "multipolygon"}}
-    feat = _relation_to_feature({**rel, "members": [members[i] for i in order]})
+    feat = relation_to_feature({**rel, "members": [members[i] for i in order]})
     assert feat is not None
     polygons = feat["geometry"]["coordinates"]
     assert [len(p) for p in polygons] == [1, 1, 1, 1]
     assert sorted(len(p[0]) for p in polygons) == [4, 4, 4, 5]
-    assert [_signed_area(p[0]) for p in polygons] == [2, 2, 2, 2]
+    assert [signed_area(p[0]) for p in polygons] == [2, 2, 2, 2]
 
 
 @pytest.mark.parametrize("order", list(permutations(range(3))))
@@ -1149,11 +1149,11 @@ def test_hole_left_touching_a_cut_shell_at_points_splits_it(order):
         _member("inner", [(1, 0), (3, 0), (3, 2), (1, 2), (1, 0)], ref=2),
     ]
     rel = {"type": "relation", "id": 22, "tags": {"type": "multipolygon"}}
-    feat = _relation_to_feature({**rel, "members": [members[i] for i in order]})
+    feat = relation_to_feature({**rel, "members": [members[i] for i in order]})
     assert feat is not None
     polygons = feat["geometry"]["coordinates"]
     assert [len(p) for p in polygons] == [1, 1, 1, 1]
-    assert sorted(_signed_area(p[0]) for p in polygons) == [1, 1, 3, 3]
+    assert sorted(signed_area(p[0]) for p in polygons) == [1, 1, 3, 3]
 
 
 @pytest.mark.xdist_group("timing")
@@ -1258,7 +1258,7 @@ def test_crossing_inner_rings_inside_a_jagged_shell_check_it_in_linear_time():
                 members.append(_member("inner", [*ring, ring[0]], ref=2 * i + k + 1))
         rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
         start = time.perf_counter()
-        feature = _relation_to_feature(rel)
+        feature = relation_to_feature(rel)
         elapsed = time.perf_counter() - start
         assert feature is not None
         assert len(feature["geometry"]["coordinates"]) > n
@@ -1373,24 +1373,24 @@ def test_enclosing_shells_match_the_smallest_shell_around_each_ring():
         rng.shuffle(members)
         outers = [r for role, r in members if role == "outer"]
         inners = [r for role, r in members if role == "inner"]
-        polygons = _EvenOdd(outers, inners, 1).polygons()
+        polygons = EvenOdd(outers, inners, 1).polygons()
         shells = [p[0] for p in polygons]
         holes = [h for p in polygons for h in p[1:]]
-        around = _enclosing([*shells, *holes], len(shells))
+        around = enclosing([*shells, *holes], len(shells))
         assert around is not None
-        chains = [_Chains(s) for s in shells]
+        chains = [Chains(s) for s in shells]
         for ring, got in zip([*shells, *holes], around, strict=True):
             point = (ring[0][0] + ring[1][0], ring[0][1] + ring[1][1])
             holders = [
                 s for s, c in enumerate(chains) if shells[s] is not ring and c.contains(point, 2)
             ]
-            assert got == min(holders, key=lambda s: abs(_area2(shells[s])), default=None)
+            assert got == min(holders, key=lambda s: abs(area2(shells[s])), default=None)
         rings_seen += len(shells) + len(holes)
     assert rings_seen > 5000
 
 
 def test_blocks_match_a_sorted_list_through_splits_and_merges(monkeypatch):
-    """Random inserts, deletes, and neighbor queries on `_Blocks` agree with a sorted list."""
+    """Random inserts, deletes, and neighbor queries on `Blocks` agree with a sorted list."""
     import operator
     import random
     from bisect import bisect_left
@@ -1398,9 +1398,9 @@ def test_blocks_match_a_sorted_list_through_splits_and_merges(monkeypatch):
 
     from tiny_osm import _index
 
-    monkeypatch.setattr(_index, "_LOAD", 4)
+    monkeypatch.setattr(_index, "LOAD", 4)
     rng = random.Random(7)
-    blocks: _index._Blocks[int] = _index._Blocks()
+    blocks: _index.Blocks[int] = _index.Blocks()
     plain: list[int] = []
     splits = merges = 0
     for step in range(6000):
@@ -1467,19 +1467,19 @@ def test_inner_rings_by_shells_sharing_a_vertex_place_with_no_containment_test(m
     """800 triangles that share a vertex hold their 800 holes with no ring containment test."""
     from tiny_osm import _fill, _index
 
-    contains = _index._Chains.contains
+    contains = _index.Chains.contains
     calls = 0
 
-    def counted(self: _Chains, point: tuple[int, int], scale: int = 1) -> bool:
+    def counted(self: Chains, point: tuple[int, int], scale: int = 1) -> bool:
         nonlocal calls
         calls += 1
         return contains(self, point, scale)
 
-    monkeypatch.setattr(_index._Chains, "contains", counted)
+    monkeypatch.setattr(_index.Chains, "contains", counted)
     n = 800
     shells = [[(0, 0), (10, 20 * i), (10, 20 * i + 10), (0, 0)] for i in range(n)]
     holes = [[(5, 10 * i + 1), (6, 12 * i + 1), (6, 12 * i + 3), (5, 10 * i + 1)] for i in range(n)]
-    fill = _fill._EvenOdd(shells, holes, 1)
+    fill = _fill.EvenOdd(shells, holes, 1)
     assert fill.swept
     assert all(fill.kept)
     polygons = fill.polygons()
@@ -1493,7 +1493,7 @@ def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
     """8,000 shells in a strip, each sharing an edge with the next, pass the fill constant state."""
     from tiny_osm import _fill
 
-    faces = _fill._faces
+    faces = _fill.faces
 
     def run(n: int) -> float:
         sizes: list[int] = []
@@ -1504,7 +1504,7 @@ def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
                 sizes.append(sys.getsizeof(state) + sum(map(sys.getsizeof, parts)))
             return faces(paths, outside)
 
-        monkeypatch.setattr(_fill, "_faces", recorded)
+        monkeypatch.setattr(_fill, "faces", recorded)
         s = 1e-4
         shells = [
             [(i * s, 0.0), ((i + 1) * s, 0.0), ((i + 1) * s, 1.0), (i * s, 1.0)] for i in range(n)
@@ -1522,10 +1522,10 @@ def test_point_location_memory_tracks_the_edges_on_the_sweep_line(monkeypatch):
 
     from tiny_osm import _fill, _index
 
-    touching, locate = _index._touching_boxes, _fill._EvenOdd._locate
+    touching, locate = _index.touching_boxes, _fill.EvenOdd._locate
     peaks: list[int] = []
 
-    def measured(self: _EvenOdd, members: list[int], points: list) -> dict:
+    def measured(self: EvenOdd, members: list[int], points: list) -> dict:
         start = tracemalloc.get_traced_memory()[0]
         tracemalloc.reset_peak()
         states = locate(self, members, points)
@@ -1533,9 +1533,9 @@ def test_point_location_memory_tracks_the_edges_on_the_sweep_line(monkeypatch):
         return states
 
     monkeypatch.setattr(
-        _fill, "_touching_boxes", lambda b, *, bounded=False: None if bounded else touching(b)
+        _fill, "touching_boxes", lambda b, *, bounded=False: None if bounded else touching(b)
     )
-    monkeypatch.setattr(_fill._EvenOdd, "_locate", measured)
+    monkeypatch.setattr(_fill.EvenOdd, "_locate", measured)
 
     def peak(depth: int, n: int = 2000) -> int:
         rings = [
@@ -1545,7 +1545,7 @@ def test_point_location_memory_tracks_the_edges_on_the_sweep_line(monkeypatch):
         peaks.clear()
         tracemalloc.start()
         try:
-            fill = _EvenOdd(rings, [], 1)
+            fill = EvenOdd(rings, [], 1)
             assert len(fill.polygons()) == depth // 2 + 1
         finally:
             tracemalloc.stop()
@@ -1561,17 +1561,17 @@ def test_snap_rounding_stores_each_pixel_once_per_edge(monkeypatch):
     """Copies of two triangles that cross off the grid keep linear storage, not cubic."""
     from tiny_osm import _fill
 
-    noded = _fill._noded
+    noded = _fill.noded_ring
 
     def run(n: int) -> float:
         sizes: dict[int, int] = {}
 
-        def recorded(ring: list, r: int, contacts: _fill._Contacts, kept: list) -> list:
+        def recorded(ring: list, r: int, contacts: _fill.Contacts, kept: list) -> list:
             records = [*contacts.splits.values(), *contacts.hot.values()]
             sizes[id(contacts)] = sum(map(len, records))
             return noded(ring, r, contacts, kept)
 
-        monkeypatch.setattr(_fill, "_noded", recorded)
+        monkeypatch.setattr(_fill, "noded_ring", recorded)
         triangles = [[(0, 0), (10, 0), (0, 10)], [(1, -1), (4, 3), (1, 3)]] * (2 * n + 1)
         polygons, _ = _timed([[(x / 1e7, y / 1e7) for x, y in [*t, t[0]]] for t in triangles], [])
         assert polygons
@@ -1589,7 +1589,7 @@ def test_ring_with_many_spurs_assembles_in_linear_time():
         ways = [[(i, 0), (i, -1)] for i in range(0, n, 4)]
         ways += [[a, b] for a, b in pairwise(ring)]
         start = time.perf_counter()
-        rings = _assemble_rings(ways)
+        rings = assemble_rings(ways)
         elapsed = time.perf_counter() - start
         assert [len(r) for r in rings] == [len(ring)]
         return elapsed
@@ -1608,7 +1608,7 @@ def test_rings_joined_by_bridges_assemble_in_linear_time():
             ways += [[(x, 0), (x + 1, 0), (x + 1, 1)], [(x + 1, 1), (x, 1), (x, 0)]]
             ways.append([(x + 1, 1), (x + 3, 0)])
         start = time.perf_counter()
-        rings = _assemble_rings(ways)
+        rings = assemble_rings(ways)
         elapsed = time.perf_counter() - start
         assert len(rings) == n
         return elapsed
@@ -1630,7 +1630,7 @@ def test_overlapping_and_doubled_paths_cancel_in_linear_time():
         members += [_member("outer", halves), _member("outer", halves[::-2])]
         rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
         start = time.perf_counter()
-        feature = _relation_to_feature(rel)
+        feature = relation_to_feature(rel)
         elapsed = time.perf_counter() - start
         assert feature is not None
         assert len(feature["geometry"]["coordinates"]) == n
@@ -1649,10 +1649,10 @@ def test_copies_of_paths_through_one_split_point_node_in_linear_time():
         members = [_member("outer", way, ref=i) for i, way in enumerate([square, *paths])]
         rel = {"type": "relation", "id": 1, "tags": {"type": "multipolygon"}, "members": members}
         start = time.perf_counter()
-        feature = _relation_to_feature(rel)
+        feature = relation_to_feature(rel)
         elapsed = time.perf_counter() - start
         assert feature is not None
-        assert _signed_area(feature["geometry"]["coordinates"][0]) == 16
+        assert signed_area(feature["geometry"]["coordinates"][0]) == 16
         return elapsed
 
     _grows_linearly(run, 1600)
@@ -1665,7 +1665,7 @@ def test_huge_ring_with_spurs_needs_no_recursion():
     ways = [[(i, 0), (i, -1)] for i in range(1, n, 2)]
     ways += [ring[i : i + 3] for i in range(0, len(ring) - 1, 2)]
     assert n > sys.getrecursionlimit()
-    assert [len(r) for r in _assemble_rings(ways)] == [len(ring)]
+    assert [len(r) for r in assemble_rings(ways)] == [len(ring)]
 
 
 def test_dropped_stitching_material_is_logged_with_its_relation_and_role(caplog, monkeypatch):
@@ -1684,7 +1684,7 @@ def test_dropped_stitching_material_is_logged_with_its_relation_and_role(caplog,
     ]
     rel = {"type": "relation", "id": 7, "tags": {"type": "multipolygon"}, "members": members}
     with caplog.at_level(logging.DEBUG, logger="tiny_osm"):
-        assert _relation_to_feature(rel) is not None
+        assert relation_to_feature(rel) is not None
     messages = [rec.message for rec in caplog.records]
     assert "relation 7: dropped outer paths on no ring: 1" in messages
     assert "relation 7: dropped an open inner path of 4 points" in messages
@@ -1700,7 +1700,7 @@ def test_open_walk_logs_only_the_points_it_drops(caplog, monkeypatch):
     a, b = (0, 0), (4, 0)
     paths = [[a, (2, -2), b], [a, b], [a, (2, 2), b], [b, (5, 0), (5, 1), b]]
     with caplog.at_level(logging.DEBUG, logger="tiny_osm"):
-        rings = _assemble_rings(paths, 7)
+        rings = assemble_rings(paths, 7)
     assert [len(r) for r in rings] == [4, 4]
     messages = [rec.message for rec in caplog.records]
     assert set(messages) == {"relation 7: dropped an open outer path of 3 points"}
@@ -1724,7 +1724,7 @@ def _parts_west_or_east(geometry: dict) -> list:
 
 def test_way_jumping_across_the_antimeridian_is_cut_there():
     way = _way((179.9, 0.0), (-179.9, 0.2), (-179.8, 0.2))
-    feature = _way_to_feature({**way, "nodes": [1, 2, 3]}, node_ids=True)
+    feature = way_to_feature({**way, "nodes": [1, 2, 3]}, node_ids=True)
     assert feature is not None
     # The cut adds coordinates that no node holds.
     assert "osm_nodes" not in feature["properties"]
@@ -1749,7 +1749,7 @@ def test_area_way_jumping_across_the_antimeridian_is_cut_there(ring):
     """A one-degree-high box 0.2 degrees wide, or one with a notch 0.05 square degrees across."""
     from shapely.geometry import shape
 
-    feature = _way_to_feature(_way(*ring, tags={"natural": "water"}))
+    feature = way_to_feature(_way(*ring, tags={"natural": "water"}))
     assert feature is not None
     geometry = feature["geometry"]
     assert geometry["type"] == "MultiPolygon"
@@ -1777,7 +1777,7 @@ def test_relation_jumping_across_the_antimeridian_is_cut_there():
             _member("inner", hole, ref=3),
         ],
     }
-    feature = _relation_to_feature(relation)
+    feature = relation_to_feature(relation)
     assert feature is not None
     geometry = feature["geometry"]
     assert geometry["type"] == "MultiPolygon"
@@ -1808,7 +1808,7 @@ def test_relation_ring_far_from_the_antimeridian_keeps_its_place(far, area):
             *(_member("outer", way, ref=k) for k, way in enumerate(far, 1)),
         ],
     }
-    feature = _relation_to_feature(relation)
+    feature = relation_to_feature(relation)
     assert feature is not None
     geometry = feature["geometry"]
     assert len(_parts_west_or_east(geometry)) == 3
@@ -1887,7 +1887,7 @@ def test_relation_cut_meridian_lies_in_a_gap_of_every_edge(members, area, parts)
         "tags": {"type": "multipolygon"},
         "members": [_member(role, way, ref=k) for k, (role, way) in enumerate(members)],
     }
-    feature = _relation_to_feature(relation)
+    feature = relation_to_feature(relation)
     assert feature is not None
     geometry = feature["geometry"]
     assert len(_parts_west_or_east(geometry)) == parts
@@ -1904,7 +1904,7 @@ def test_relation_whose_edges_span_every_longitude_stays_uncut():
         "tags": {"type": "multipolygon"},
         "members": [_member("outer", ring)],
     }
-    feature = _relation_to_feature(relation)
+    feature = relation_to_feature(relation)
     assert feature is not None
     coords = feature["geometry"]["coordinates"]
     assert feature["geometry"]["type"] == "Polygon"
@@ -1916,7 +1916,7 @@ def test_area_way_left_uncut_keeps_its_node_ids():
     way = _way(
         (-120.0, 81.0), (0.0, 80.0), (120.0, 80.0), (-120.0, 81.0), tags={"natural": "water"}
     )
-    feature = _way_to_feature({**way, "nodes": [11, 12, 13, 11]}, node_ids=True)
+    feature = way_to_feature({**way, "nodes": [11, 12, 13, 11]}, node_ids=True)
     assert feature is not None
     assert feature["geometry"]["type"] == "Polygon"
     at = {11: [-120.0, 81.0], 12: [0.0, 80.0], 13: [120.0, 80.0]}
@@ -1929,7 +1929,7 @@ def test_way_with_node_ids_reads_its_coordinates_once(monkeypatch, tags):
     """A way with no jump pays for one pass over its points and one jump check."""
     from tiny_osm import _geojson
 
-    calls = {"_coords_from_geometry": 0, "_jumps": 0}
+    calls = {"_coords_from_geometry": 0, "jumps": 0}
 
     def count(name: str) -> Callable:
         original = getattr(_geojson, name)
@@ -1943,19 +1943,19 @@ def test_way_with_node_ids_reads_its_coordinates_once(monkeypatch, tags):
     for name in calls:
         monkeypatch.setattr(_geojson, name, count(name))
     way = _way((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), tags=tags)
-    feature = _way_to_feature({**way, "nodes": [1, 2, 3, 1]}, node_ids=True)
+    feature = way_to_feature({**way, "nodes": [1, 2, 3, 1]}, node_ids=True)
     assert feature is not None
     assert feature["properties"]["osm_nodes"] == [1, 2, 3, 1]
-    assert calls == {"_coords_from_geometry": 1, "_jumps": 1}
+    assert calls == {"_coords_from_geometry": 1, "jumps": 1}
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["eastward", "westward"])
 def test_line_and_area_cut_round_the_crossing_alike(reverse):
     """The edge crosses at latitude 6.5e-7, which rounds half up in either direction."""
     edge = [(179.0, 0.0000001), (-179.0, 0.0000012)]
-    line = _way_to_feature(_way(*(edge[::-1] if reverse else edge)))
+    line = way_to_feature(_way(*(edge[::-1] if reverse else edge)))
     ring = [*edge, (-179.0, 1.0), (179.0, 1.0), edge[0]]
-    area = _way_to_feature(_way(*(ring[::-1] if reverse else ring), tags={"natural": "water"}))
+    area = way_to_feature(_way(*(ring[::-1] if reverse else ring), tags={"natural": "water"}))
     assert line is not None
     assert area is not None
     crossing = [
@@ -1976,7 +1976,7 @@ def test_relation_split_on_the_antimeridian_keeps_its_rings():
         "tags": {"type": "boundary"},
         "members": [_member("outer", west), _member("outer", east, ref=1)],
     }
-    feature = _relation_to_feature(relation)
+    feature = relation_to_feature(relation)
     assert feature is not None
     assert feature["geometry"] == {
         "type": "MultiPolygon",
