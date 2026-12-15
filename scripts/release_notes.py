@@ -10,6 +10,28 @@ import sys
 from pathlib import Path
 
 
+def unwrap(markdown: str) -> str:
+    """*markdown* with each paragraph and list item on one line.
+
+    GitHub renders every newline in a release body as a line break, and mdformat wraps
+    CHANGELOG.md at 88 columns.
+    """
+    lines: list[str] = []
+    for line in markdown.splitlines():
+        text = line.strip()
+        starts_block = not text or text.startswith(("#", "- ", "* ", "|", "```"))
+        if (
+            lines
+            and lines[-1].strip()
+            and not starts_block
+            and not lines[-1].lstrip().startswith("#")
+        ):
+            lines[-1] = f"{lines[-1]} {text}"
+        else:
+            lines.append(line)
+    return "\n".join(lines)
+
+
 def release_notes(changelog: str, version: str) -> str:
     """Return the body of *version*'s section of *changelog*."""
     _, sep, rest = changelog.partition(f"\n## {version} (")
@@ -20,7 +42,7 @@ def release_notes(changelog: str, version: str) -> str:
     if not body:
         msg = f"the {version} section of CHANGELOG.md is empty"
         raise ValueError(msg)
-    return body + "\n"
+    return unwrap(body) + "\n"
 
 
 if __name__ == "__main__":
