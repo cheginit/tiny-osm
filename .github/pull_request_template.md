@@ -20,6 +20,10 @@ docs/design.md it touches. -->
 <!-- What this could break and for whom, the review depth REVIEW.md asks for, and how to
 undo it: a revert of this PR, or, after a release, a fix release. -->
 
+## Changelog
+
+- [ ] `CHANGELOG.md` has an entry under Unreleased, or users see no change
+
 ## Design record
 
 - [ ] `docs/design.md` is updated, or this change makes, reverses, or answers nothing
