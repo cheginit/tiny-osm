@@ -232,10 +232,12 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 - **Decision:** A bounding box larger than 2,500 km² (by an equirectangular area
     estimate that takes the box's width at its latitude nearest the equator, so no tile
     exceeds the cap) splits into an n by n grid of tiles that ends on the box's own
-    edges. Each tile and tag filter is one query, and the answers merge and deduplicate
-    by `(type, id)` before assembly.
+    edges. Each tile is one query, the union of the tag filters given, and the answers
+    merge and deduplicate by `(type, id)` before assembly.
 - **Why:** Large Overpass queries hit the server's memory and time limits; a way that
-    crosses a tile edge comes back from both tiles.
+    crosses a tile edge comes back from both tiles. On 2026-12-14 overpass-api.de spent
+    32 to 39 s on each query whatever its size, so a tile sends one query for all its
+    filters: four filters cost one of those waits.
 
 ### D-05: Caller-chosen mirrors
 

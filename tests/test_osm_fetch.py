@@ -160,37 +160,30 @@ class TestFetchAcrossTiles:
         assert "node%5B" in posts[0]
         assert fc["features"][0]["geometry"] == {"type": "Point", "coordinates": [-97.0, 31.0]}
 
-    def test_filter_tuple_queries_each_and_merges(self):
-        def way(way_id: int, tags: dict[str, str]) -> dict[str, object]:
-            ring = [(-97.0, 31.0), (-96.999, 31.0), (-96.999, 31.001), (-97.0, 31.0)]
-            geometry = [{"lon": x, "lat": y} for x, y in ring]
-            return {"type": "way", "id": way_id, "tags": tags, "geometry": geometry}
-
+    def test_filter_tuple_is_one_query_per_tile(self):
+        ring = [(-97.0, 31.0), (-96.999, 31.0), (-96.999, 31.001), (-97.0, 31.0)]
+        geometry = [{"lon": x, "lat": y} for x, y in ring]
+        water = {"type": "way", "id": 1, "tags": {"natural": "water"}, "geometry": geometry}
         queries: list[str] = []
 
         def handler(req: httpx2.Request) -> httpx2.Response:
-            query = parse_qs(req.content.decode())["data"][0]
-            queries.append(query)
-            # Way 1 matches every filter; way 10 + i only the i-th query's.
-            shared = way(1, {"natural": "water"})
-            return httpx2.Response(200, json={"elements": [shared, way(10 + len(queries), {})]})
+            queries.append(parse_qs(req.content.decode())["data"][0])
+            return httpx2.Response(200, json={"elements": [water]})
 
+        filters = tiny_osm.OSMFilters.WATER_BODY
         with self._clients(handler):
             fc = tiny_osm.fetch(
-                -97.01,
-                30.99,
-                -96.99,
-                31.01,
-                tiny_osm.OSMFilters.WATER_BODY,
-                servers=[_MIRROR],
-                date="2024-01-01",
+                -97.01, 30.99, -96.99, 31.01, filters, servers=[_MIRROR], date="2024-01-01"
             )
-        n = len(tiny_osm.OSMFilters.WATER_BODY)
-        assert len(queries) == n
-        assert all(f in q for f, q in zip(tiny_osm.OSMFilters.WATER_BODY, queries, strict=True))
-        assert all('[date:"2024-01-01T00:00:00Z"]' in q for q in queries)
-        ids = [f["id"] for f in fc["features"]]
-        assert ids == ["way/1", *(f"way/{10 + i}" for i in range(1, n + 1))]
+            tiny_osm.fetch(
+                -97.01, 30.99, -96.99, 31.01, [*filters[::-1], filters[0]], servers=[_MIRROR]
+            )
+        assert len(queries) == 2
+        assert all(f"way{f}(" in queries[0] and f"relation{f}(" in queries[0] for f in filters)
+        assert '[date:"2024-01-01T00:00:00Z"]' in queries[0]
+        # The same filters in another order, or repeated, make the same query.
+        assert queries[1] == queries[0].replace('[date:"2024-01-01T00:00:00Z"]', "")
+        assert [f["id"] for f in fc["features"]] == ["way/1"]
         assert fc["features"][0]["geometry"]["type"] == "Polygon"
 
     @pytest.mark.parametrize("node_ids", [False, True])
