@@ -30,5 +30,9 @@ jobs:
         enable-cache: false
     # Passes when the PR adds a fragment to changes/ or edits CHANGELOG.md (a release PR).
     - run: uvx towncrier@26.9.0 check --compare-with "origin/${GITHUB_BASE_REF}"
-    # Renders the fragments through changes/template.md, so a broken fragment fails here.
-    - run: uvx towncrier@26.9.0 build --draft --version Unreleased
+    # Renders the fragments and a sample one through changes/template.jinja, so a broken
+    # fragment or template fails here.
+    - run: |
+        printf 'Sample entry.\n' > changes/+ci-sample.internal.md
+        uvx towncrier@26.9.0 build --draft --version Unreleased | tee notes.md
+        grep -qxF -- '- Sample entry.' notes.md

@@ -326,9 +326,11 @@ report.ignore_errors = true
 directory = "changes"
 filename = "CHANGELOG.md"
 start_string = "<!-- towncrier release notes start -->\n"
-template = "changes/template.md"
+template = "changes/template.jinja"
 title_format = "## {version} ({project_date})"
 issue_format = "[#{issue}](https://github.com/cheginit/tiny-osm/pull/{issue})"
+# The template is Markdown, so no reStructuredText underline goes under a title.
+underlines = [ "", "", "" ]
 wrap = false
 orphan_prefix = "+"
 type = [
