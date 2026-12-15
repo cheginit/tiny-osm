@@ -868,6 +868,7 @@ class TestElementsToFeatures:
         assert len(fc["features"]) == 1
         assert fc["features"][0]["id"] == "way/42"
 
+    @pytest.mark.xdist_group("timing")
     def test_remark_is_logged(self, caplog, monkeypatch):
         import logging
 
@@ -910,6 +911,7 @@ def _grows_linearly(run: Callable[[int], float], n: int) -> None:
     assert large < 8 * small + 0.01
 
 
+@pytest.mark.xdist_group("timing")
 def test_large_relation_assembles_in_linear_time():
     """A detailed lake with an island, split into two-point members, stays linear."""
     import math
@@ -934,6 +936,7 @@ def test_large_relation_assembles_in_linear_time():
     _grows_linearly(run, 8000)
 
 
+@pytest.mark.xdist_group("timing")
 def test_hole_on_a_dense_horizontal_shell_edge_cuts_in_linear_time():
     """A notch along a horizontal shell edge of 8,000 vertices stays linear."""
 
@@ -953,6 +956,7 @@ def test_hole_on_a_dense_horizontal_shell_edge_cuts_in_linear_time():
     _grows_linearly(run, 8000)
 
 
+@pytest.mark.xdist_group("timing")
 def test_many_ways_at_one_endpoint_stitch_in_linear_time():
     """16,000 rings that each pass through (0, 0) as two open ways stay linear."""
 
@@ -984,6 +988,7 @@ def _timed(outers: list, inners: list) -> tuple[list, float]:
     return ([coords] if geometry["type"] == "Polygon" else coords), elapsed
 
 
+@pytest.mark.xdist_group("timing")
 def test_column_of_holes_places_in_linear_time():
     """16,000 holes stacked in one column stay linear."""
 
@@ -1027,6 +1032,7 @@ def test_holes_filling_their_shell_leave_only_the_island():
     assert [_signed_area(r) for r in feat["geometry"]["coordinates"]] == [1]
 
 
+@pytest.mark.xdist_group("timing")
 def test_holes_around_gaps_merge_in_linear_time():
     """A strip of holes three cells tall that encloses 640 gaps leaves them as islands, linearly."""
 
@@ -1061,6 +1067,7 @@ def test_flat_hole_on_a_cut_shell_edge_keeps_the_shell():
     assert _signed_area(ring) == 12
 
 
+@pytest.mark.xdist_group("timing")
 def test_hole_on_a_dense_edge_beside_a_long_sloping_edge_cuts_fast():
     """The closing edge of this triangle spans the whole dense base in x."""
 
@@ -1151,6 +1158,7 @@ def test_hole_left_touching_a_cut_shell_at_points_splits_it(order):
     assert sorted(_signed_area(p[0]) for p in polygons) == [1, 1, 3, 3]
 
 
+@pytest.mark.xdist_group("timing")
 def test_tall_and_short_holes_side_by_side_place_in_linear_time():
     """9,600 thin holes, every third 9,600 times taller than the rest, stay linear."""
 
@@ -1176,6 +1184,7 @@ def test_tall_and_short_holes_side_by_side_place_in_linear_time():
     _grows_linearly(run, 9600)
 
 
+@pytest.mark.xdist_group("timing")
 def test_hole_beside_many_shells_places_in_linear_time():
     """A hole of 4,000 vertices beside 4,000 small shells stays linear."""
 
@@ -1193,6 +1202,7 @@ def test_hole_beside_many_shells_places_in_linear_time():
     _grows_linearly(run, 4000)
 
 
+@pytest.mark.xdist_group("timing")
 def test_small_holes_beside_a_dense_shell_edge_place_in_linear_time():
     """8,000 small holes, each just above one of the 8,000 edges of the shell's base."""
 
@@ -1212,6 +1222,7 @@ def test_small_holes_beside_a_dense_shell_edge_place_in_linear_time():
     _grows_linearly(run, 8000)
 
 
+@pytest.mark.xdist_group("timing")
 def test_holes_inside_a_jagged_shell_place_in_linear_time():
     """8,000 holes over a zigzag base of 8,000 edges, each edge its own chain, stay linear."""
 
@@ -1234,6 +1245,7 @@ def test_holes_inside_a_jagged_shell_place_in_linear_time():
     _grows_linearly(run, 8000)
 
 
+@pytest.mark.xdist_group("timing")
 def test_crossing_inner_rings_inside_a_jagged_shell_check_it_in_linear_time():
     """1,600 pairs of crossing inner rings under a zigzag top of 8,000 edges stay linear."""
 
@@ -1286,6 +1298,7 @@ def test_crossing_inner_rings_inside_a_jagged_shell_check_it_in_linear_time():
     ],
     ids=["diagonal strips", "triangles sharing a vertex", "identical squares"],
 )
+@pytest.mark.xdist_group("timing")
 def test_shells_whose_boxes_all_overlap_assemble_in_linear_time(shells, n, parts):
     """Shells whose boxes all overlap, though they meet at most at shared vertices."""
 
@@ -1306,6 +1319,7 @@ def _assert_holes_inside_their_shells(polygons: list[list[list[tuple[float, floa
         assert all(outer.contains(Polygon(hole)) for hole in holes)
 
 
+@pytest.mark.xdist_group("timing")
 def test_holes_of_shells_whose_boxes_all_overlap_place_in_linear_time():
     """800 triangles that share a vertex, each around a hole, stay linear."""
 
@@ -1415,6 +1429,7 @@ def test_blocks_match_a_sorted_list_through_splits_and_merges(monkeypatch):
     assert merges > 100
 
 
+@pytest.mark.xdist_group("timing")
 def test_sweep_line_under_long_parallel_strips_shifts_linearly(monkeypatch):
     """8,192 parallel strips whose 16,384 sloped edges all stay on the sweep line together."""
     from tiny_osm import _geojson
@@ -1475,6 +1490,7 @@ def test_inner_rings_by_shells_sharing_a_vertex_place_with_no_containment_test(m
     assert calls == 0
 
 
+@pytest.mark.xdist_group("timing")
 def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
     """8,000 shells in a strip, each sharing an edge with the next, pass the fill constant state."""
     from tiny_osm import _geojson
@@ -1542,6 +1558,7 @@ def test_point_location_memory_tracks_the_edges_on_the_sweep_line(monkeypatch):
     assert peak(80) < 1.5 * peak(20)
 
 
+@pytest.mark.xdist_group("timing")
 def test_snap_rounding_stores_each_pixel_once_per_edge(monkeypatch):
     """Copies of two triangles that cross off the grid keep linear storage, not cubic."""
     from tiny_osm import _geojson
@@ -1565,6 +1582,7 @@ def test_snap_rounding_stores_each_pixel_once_per_edge(monkeypatch):
     _grows_linearly(run, 20)
 
 
+@pytest.mark.xdist_group("timing")
 def test_ring_with_many_spurs_assembles_in_linear_time():
     """A ring of two-point members with a spur at every fourth vertex stays linear."""
 
@@ -1581,6 +1599,7 @@ def test_ring_with_many_spurs_assembles_in_linear_time():
     _grows_linearly(run, 16000)
 
 
+@pytest.mark.xdist_group("timing")
 def test_rings_joined_by_bridges_assemble_in_linear_time():
     """A row of squares, each joined to the next by a path on no ring, stays linear."""
 
@@ -1599,6 +1618,7 @@ def test_rings_joined_by_bridges_assemble_in_linear_time():
     _grows_linearly(run, 8000)
 
 
+@pytest.mark.xdist_group("timing")
 def test_overlapping_and_doubled_paths_cancel_in_linear_time():
     """A row of squares under a path given twice with other vertices, each top doubled."""
 
@@ -1621,6 +1641,7 @@ def test_overlapping_and_doubled_paths_cancel_in_linear_time():
     _grows_linearly(run, 4000)
 
 
+@pytest.mark.xdist_group("timing")
 def test_copies_of_paths_through_one_split_point_node_in_linear_time():
     """Copies of a square's edge, half of them with a vertex at its middle, stay linear."""
 
