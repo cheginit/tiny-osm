@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import random
 import sys
 import time
@@ -904,8 +905,15 @@ def test_hole_on_a_sloping_shell_edge_becomes_a_notch():
 
 def _grows_linearly(run: Callable[[int], float], n: int) -> None:
     """Fail when *run(n)* takes far more than 4x *run(n // 4)*; quadratic work takes 16x."""
-    small = min(run(n // 4) for _ in range(2))
-    large = min(run(n) for _ in range(2))  # the faster of two, as a shared CI runner can stall one
+    # A garbage collection or a runner stall in one run skews a ratio of short runs, so
+    # collection waits and the fastest of three runs counts at each size.
+    gc.collect()
+    gc.disable()
+    try:
+        small = min(run(n // 4) for _ in range(3))
+        large = min(run(n) for _ in range(3))
+    finally:
+        gc.enable()
     assert large < 8 * small + 0.01
 
 
