@@ -1715,29 +1715,33 @@ def _polygon_geometry(polygons: list[list[_Ring]]) -> dict[str, Any] | None:
 
 
 def _east_of_180(ways: list[_Ring]) -> list[_Ring]:
-    """*ways* moved so that each group runs unbroken across the antimeridian at x = 180.
+    """*ways* with every longitude west of a cut meridian moved 360 degrees east.
 
-    Ways that share an end form a group.  When any way jumps, a group with a jump moves
-    its negative longitudes 360 degrees east, and a group with none moves whole when it
-    lies at or west of 0, so it can still meet a group with a jump.
+    Only ways where a longitude jumps move.  The cut lies in the widest gap, the westmost
+    on a tie, between the longitudes that edges span, where an edge that jumps spans the
+    short way across +/-180.  The ways then run unbroken across the antimeridian, at x =
+    180 degrees, and no ring splits at the cut.  With no gap, the ways stay as given.
     """
-    jumps = [_jumps(way, _HALF_TURN) for way in ways]
-    if not any(jumps):
+    if not any(_jumps(way, _HALF_TURN) for way in ways):
         return ways
-    first: dict[_Point, int] = {}
-    ends = [(w, first.setdefault(p, w)) for w, way in enumerate(ways) for p in (way[0], way[-1])]
-    roots = _roots(len(ways), ends)
-    east: dict[int, int] = defaultdict(int)
-    for w, way in enumerate(ways):
-        east[roots[w]] = max(east[roots[w]], *(x for x, _ in way))
-    moved = {roots[w] for w, jump in enumerate(jumps) if jump}
-    return [
-        [
-            (x + 2 * _HALF_TURN if (x < 0 and root in moved) or east[root] <= 0 else x, y)
-            for x, y in way
-        ]
-        for way, root in zip(ways, roots, strict=True)
-    ]
+    spans: list[tuple[int, int]] = []
+    for way in ways:
+        for (x0, _), (x1, _) in pairwise(way):
+            low, high = min(x0, x1), max(x0, x1)
+            if high - low > _HALF_TURN:
+                spans += [(-_HALF_TURN, low), (high, _HALF_TURN)]
+            else:
+                spans.append((low, high))
+    spans.sort()
+    reach, gap, cut = spans[0][1], 0, None
+    for low, high in spans:
+        if low - reach > gap:
+            gap, cut = low - reach, (reach + low + 1) // 2
+        reach = max(reach, high)
+    if cut is None:
+        logger.debug("ways that cover every longitude stay uncut at the antimeridian")
+        return ways
+    return [[(x + 2 * _HALF_TURN if x < cut else x, y) for x, y in way] for way in ways]
 
 
 def _clipped(ring: _Ring, *, east: bool) -> _Ring:

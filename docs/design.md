@@ -132,14 +132,16 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     a MultiLineString or MultiPolygon whose parts each lie on one side of it, per RFC
     7946 section 3.1.9. A line ends at +/-180 at the crossing, with its latitude rounded
     half up to the grid on the edge's west-to-east order, so a line and an area cut an
-    edge at one point whichever way it runs. For an area, member ways that share an end
-    form a group; a group with a jump moves its longitudes below 0 by 360 degrees east,
-    a group with none moves whole when it lies at or west of 0, and other groups stay
-    put. The fill is assembled as above, each of its rings is clipped to each side of
-    180 degrees (Sutherland and Hodgman 1974), and the clipped rings, the east ones
-    moved back, are filled again as outer rings, which cancels the edges the clips lay
-    along the meridian twice. A feature with no such jump keeps its geometry, so
-    features that OSM splits at the meridian, with nodes on +/-180, stay as they are.
+    edge at one point whichever way it runs. For an area, a cut meridian is chosen in
+    the widest gap, the westmost on a tie, between the longitudes that the edges span,
+    where an edge that jumps spans the short way across +/-180, and every longitude west
+    of the cut moves 360 degrees east. No edge spans the cut, so no ring splits there,
+    and every cut in a gap gives the same fill, so edges that cancel cannot change it.
+    The fill is assembled as above, each of its rings is clipped to each side of 180
+    degrees (Sutherland and Hodgman 1974), and the clipped rings, the east ones moved
+    back, are filled again as outer rings, which cancels the edges the clips lay along
+    the meridian twice. A feature with no such jump keeps its geometry, so features that
+    OSM splits at the meridian, with nodes on +/-180, stay as they are.
 - **Why:** Shapely, GEOS, and pandas would undo the small install of D-01, and
     `geopandas.GeoDataFrame.from_features` reads the dict directly. Placing each hole in
     a shell and then cutting, merging, and splitting rings case by case kept emitting
@@ -216,10 +218,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     each ring's lowest vertex, the edge right below its lowest edge there: the face
     above that edge lies in the edge's ring when that ring is a shell with its inside
     above, and else in the shell around that ring, in O(n log n) comparisons. When two
-    edges cross, every pair of overlapping boxes is compared. A group of an area's ways
-    that jumps and also crosses the prime meridian, or a ring around a pole, comes out
-    wrong, since the antimeridian cut moves only the group's longitudes below 0; a line
-    is cut at each jump on its own and has neither limit.
+    edges cross, every pair of overlapping boxes is compared. An area whose edges span
+    every longitude, such as a ring around a pole, leaves no gap for the antimeridian
+    cut: its ways stay as given, and it comes out as one planar polygon; a line is cut
+    at each jump on its own and has no such limit.
 
 ### D-04: Tiles of at most 2,500 km²
 
