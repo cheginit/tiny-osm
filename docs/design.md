@@ -414,9 +414,11 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     none. The default, `False`, leaves properties as before. The name is reserved: an
     OSM tag called `osm_nodes` is dropped from every feature.
 - **Why:** Ways that meet share a node id, so a caller building a street or waterway
-    network can join them by id without snapping coordinates. `out geom` already sends
-    each way's `nodes` beside its `geometry` (probed on overpass-api.de, 2026-12-13), so
-    the query and the cache (D-16) do not change.
+    network can join them by id without snapping coordinates. `out geom` sends each
+    way's `nodes` beside its `geometry` (probed on overpass-api.de, 2026-12-13); without
+    node ids the query asks ways for `out tags geom`, which leaves `nodes` out and
+    shrank a 12.0 MB highway answer to 10.3 MB with the same features (2026-12-14). A
+    query with node ids is a different query, so it has its own cache entry (D-16).
 - **Rejected:** adding `osm_nodes` always, which grows every feature by one integer per
     vertex for callers that never read it, the same reason D-14 keeps nodes opt in.
 - **Limits:** `osm_nodes[i]` is the node at the feature's coordinate `i`, so the first
