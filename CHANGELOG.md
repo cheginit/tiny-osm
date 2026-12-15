@@ -1,131 +1,109 @@
-# Changelog
+# What's New
 
-All notable changes to this project will be documented in this file. The format is based
-on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The changes in each release, by kind. A pull request that changes what users see adds
+its entry under Unreleased, in their terms, with a link to the pull request. This
+project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] - 2026-12-15
+## Unreleased
 
-### Added
+## v0.3.0 (2026-12-15)
 
-- **geojson**: Fill multipolygons by the even-odd rule over their rings by @cheginit
-- Add way node ids on request with include_node_ids by @cheginit
+This release rebuilds multipolygon assembly as an even-odd fill on the 1e-7 degree grid,
+cuts features at the antimeridian, adds way node ids, and sends fewer and smaller
+Overpass queries. VK Maps replaces overpass.private.coffee as the second default server.
 
-### Changed
+### New Features
 
-- **geojson**: Give names shared across modules public names by @cheginit in
-    [#23](https://github.com/cheginit/tiny-osm/pull/23)
-- **geojson**: Split the multipolygon engine into focused modules by @cheginit
-- **query**: Leave way node lists out unless node ids are requested by @cheginit
-- **query**: Split a large box into the fewest tiles under the cap by @cheginit
-- **query**: Send a filter list as one query per tile by @cheginit
-- **geojson**: Find the outer chains at a crossing by their x range by @cheginit
-- **geojson**: Read a way once and check it for a jump once by @cheginit
-- **geojson**: Node each distinct edge once, however many ways repeat it by @cheginit
-- **geojson**: Keep point-location states only for edges on the sweep line by @cheginit
-- **geojson**: Place holes by a sweep when shell boxes overlap heavily by @cheginit
-- **geojson**: Locate points from the sweep's edge states by @cheginit
-- **geojson**: Keep the sweep line in blocks of sorted segments by @cheginit
-- **geojson**: Skip walking adjacent chains of a ring that meet only at their joint by
-    @cheginit
-- **geojson**: Store each hot pixel once per edge when snap rounding by @cheginit
-- **geojson**: Sweep for contacts when ring and chain boxes overlap heavily by @cheginit
-- **geojson**: Drop the float filters and rational paths from the predicates by
-    @cheginit
-- **geojson**: Scan a ring's chains until it has answered several points by @cheginit
-- **geojson**: Keep the face state of the even-odd fill at a constant size by @cheginit
-- **geojson**: Index chains by x extent for point-in-ring tests by @cheginit
-- **geojson**: Stop classifying nested loops while stitching rings by @cheginit
-- **geojson**: Check a point with one lookup per coordinate by @cheginit
-- **geojson**: Skip shells whose box cannot hold the hole by @cheginit
-- **geojson**: Sweep hole boxes along the axis they cross fewer rows in by @cheginit
-- **geojson**: Find edges through a point with an interval tree per band by @cheginit
-- **geojson**: Detect a gap enclosed by merged holes by area by @cheginit
-- **geojson**: Sweep hole boxes in rows when looking for shared edges by @cheginit
-- **geojson**: Keep shell indexes when re-sorting after a cut by @cheginit
-- **geojson**: Stitch ways at a shared endpoint in linear time by @cheginit
-- **geojson**: Find edges through a point by x extent within a band by @cheginit
-- Drop a dash from a transport comment by @cheginit
-- Convert each Overpass answer as it arrives by @cheginit
+- `fetch(..., include_node_ids=True)` adds each way's OSM node ids, in the order of its
+    coordinates, as the `osm_nodes` property, so a street or waterway network can join
+    ways by shared nodes ([#16](https://github.com/cheginit/tiny-osm/pull/16)).
+- A way or relation whose longitudes jump across the antimeridian is cut there into a
+    `MultiLineString` or `MultiPolygon` with parts on each side, as RFC 7946 asks.
+    Features that OSM splits at the meridian are unchanged
+    ([#18](https://github.com/cheginit/tiny-osm/pull/18),
+    [#19](https://github.com/cheginit/tiny-osm/pull/19)).
 
-### Fixed
+### Breaking Changes
 
-- **transport**: Make VK Maps the second default mirror in place of private.coffee by
-    @cheginit
-- **query**: Split a box an exact multiple of the cap into that many tiles by @cheginit
-- **geojson**: Keep node ids on a way the antimeridian cut leaves whole by @cheginit
-- **geojson**: Leave edges that cancel out of the antimeridian gap search by @cheginit
-- **geojson**: Cut an area at a meridian no edge spans by @cheginit
-- **cache**: Drop only an empty password and skip escapes after a stray percent by
-    @cheginit
-- **geojson**: Round a line cut at the antimeridian as an area cut by @cheginit
-- **geojson**: Move only ways joined to a jump across the antimeridian by @cheginit
-- **geojson**: Treat an inner crossing on an outer ring as on the boundary by @cheginit
-- **transport**: Read a servers iterator once by @cheginit
-- **cache**: Keep userinfo and escaped dots in the cache key by @cheginit
-- **geojson**: Cut features that jump across the antimeridian by @cheginit in
-    [#18](https://github.com/cheginit/tiny-osm/pull/18)
-- **geojson**: Count a crossing within a role as a meeting by @cheginit
-- **cache**: Share one cache entry across spellings of a server URL by @cheginit
-- **transport**: Name an error answer with a blank message by @cheginit
-- **transport**: Reject a server entry that is not a string by @cheginit
-- **geojson**: Hold inner rings by their corners by @cheginit
-- **geojson**: Let a complete copy that cancels beat incomplete ones by @cheginit
-- **geojson**: Cancel an edge that one way runs out and back over by @cheginit
-- **geojson**: Hold inner rings by the parity-reduced outer rings by @cheginit
-- **geojson**: Log only the dropped part of an open walk and word its turns by @cheginit
-- **geojson**: Hold inner rings by vertices on any outer way by @cheginit
-- **geojson**: Cancel overlapping relation edges by parity before stitching by @cheginit
-- **geojson**: Word the debug logs for dropped relation paths by @cheginit
-- **geojson**: Stitch relation rings by their geometry alone by @cheginit
-- **geojson**: Drop relation edges that lie on no ring before stitching by @cheginit
-- **geojson**: Drop member ways given twice before stitching by @cheginit
-- **transport**: Give every spelling of an IP address one cooldown by @cheginit
-- **transport**: Reject a server URL that has no usable cooldown key by @cheginit
-- **transport**: Keep an error status when the stream fails to close by @cheginit
-- **transport**: Find the status page from the parsed URL path by @cheginit
-- **transport**: Hold back every URL of a server after its 429 by @cheginit
-- **transport**: Build the status URL from the path and keep its query by @cheginit
-- **transport**: Count a 429 whose body cannot be decoded by @cheginit
-- **geojson**: Hold inner rings and clip to the outer cover per block of rings by
-    @cheginit
-- **geojson**: Snap round crossings that fall off the grid by @cheginit
-- **geojson**: Assemble relations on the integer 1e-7 degree grid by @cheginit
-- **geojson**: Test edges that cross within rounding error exactly by @cheginit
-- **geojson**: Order edges at one float angle around a vertex exactly by @cheginit
-- **geojson**: Track each outer ring in the face state as a sparse set by @cheginit
-- **geojson**: Split edges only where they cross exactly by @cheginit
-- **geojson**: Let only a relation copy with an outer ring win as empty by @cheginit
-- **geojson**: Let a complete relation that fills nothing beat incomplete copies by
-    @cheginit
-- **geojson**: Test a ring vertex on its own edge exactly by @cheginit
-- **geojson**: Put one crossing point where edges on one line cross an edge by @cheginit
-- **transport**: Mask server credentials and queries in logs and errors by @cheginit
-- **geojson**: Treat a point with a missing or non-numeric coordinate as invalid by
-    @cheginit
-- **geojson**: Reserve osm_nodes over an OSM tag of that name by @cheginit
-- **geojson**: Drop geometries with coordinates outside WGS84 by @cheginit
-- **cache**: Refetch a cached answer that reports an error by @cheginit
-- **transport**: Free the frames a failed query holds by @cheginit
-- **geojson**: Split at point contacts when hole vertices lie inside by @cheginit
-- **geojson**: Place holes again after each cut until none cuts by @cheginit
-- **transport**: Keep percent-encoded server paths as given by @cheginit
-- **geojson**: Split a shell at the points where a hole meets it by @cheginit
-- **geojson**: Group shared hole edges only within one shell by @cheginit
-- **transport**: Free the answers a failover frame holds on success by @cheginit
-- **transport**: Treat an empty server path as the root path by @cheginit
-- Keep way node ids aligned with rewound polygon rings by @cheginit
-- **geojson**: Test edge midpoints only for a hole with area by @cheginit
-- **geojson**: Merge only holes that lie in one shell by @cheginit
-- **geojson**: Place a hole whose vertices all lie on its shell by @cheginit
-- **geojson**: Find hole vertices on sloping shell edges by @cheginit
-- **geojson**: Merge relation holes that share an edge by @cheginit
-- **transport**: Report a /status refusal as the failure that ended the query by
-    @cheginit
-- **transport**: Reject port 0 in a server URL by @cheginit
-- **transport**: Drop the URL fragment when normalizing a server by @cheginit
+- Multipolygon and boundary relations are filled by the even-odd rule over all their
+    rings, computed exactly on the 1e-7 degree grid. The output is always valid and the
+    same for every member order, way direction, and way split. Geometry can differ from
+    0.2.0 for relations whose members overlap, repeat, dangle, cross, or split a ring
+    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- VK Maps (maps.mail.ru) replaces overpass.private.coffee as the second default server.
+    overpass.private.coffee has answered every query with an error page since at least
+    2026-12-10. A query with `date` timed out on VK Maps, so a dated fetch that reaches
+    it fails over ([#24](https://github.com/cheginit/tiny-osm/pull/24)).
+- Answers cached by 0.2.0 are fetched again once, since every query's text changed
+    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
+- A geometry with a coordinate outside WGS84, missing, or not a number is dropped, and
+    an OSM tag named `osm_nodes` is dropped from every feature
+    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- A server URL with port 0, no usable host, or an entry that is not a string raises
+    `ValidationError` ([#16](https://github.com/cheginit/tiny-osm/pull/16),
+    [#17](https://github.com/cheginit/tiny-osm/pull/17),
+    [#18](https://github.com/cheginit/tiny-osm/pull/18)).
 
-## [0.2.0] - 2026-12-11
+### Bug Fixes
+
+- A 429 now starts the cooldown even when its body cannot be decoded or its stream fails
+    to close, and the cooldown holds back every URL of that server, whatever its
+    spelling ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- The `/status` page is found from the parsed server path and keeps its query string
+    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- Server credentials and query strings are masked in logs and error messages
+    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- A cached answer that reports an error is fetched again
+    ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+- An error answer with a blank message is reported as such
+    ([#18](https://github.com/cheginit/tiny-osm/pull/18)).
+- Spellings of one server URL share one cache entry, while different accounts and paths
+    keep their own ([#18](https://github.com/cheginit/tiny-osm/pull/18),
+    [#19](https://github.com/cheginit/tiny-osm/pull/19)).
+- An iterator passed as `servers` is read once
+    ([#19](https://github.com/cheginit/tiny-osm/pull/19)).
+- A failed fetch frees the answers and frames it held
+    ([#16](https://github.com/cheginit/tiny-osm/pull/16),
+    [#17](https://github.com/cheginit/tiny-osm/pull/17)).
+
+### Performance
+
+- A list of tag filters goes out as one query per tile: `OSMFilters.WATER_BODY` took
+    four queries per tile and now takes one
+    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
+- A box over 2,500 km² splits into the fewest tiles under that cap: a box 2.5 times the
+    cap takes 3 queries, where it took 4
+    ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
+- Ways come back without their node lists unless `include_node_ids=True`, which shrank a
+    12.0 MB answer to 10.3 MB ([#20](https://github.com/cheginit/tiny-osm/pull/20)).
+- Each Overpass answer is converted as it arrives, so a multi-tile fetch holds one raw
+    answer at a time ([#16](https://github.com/cheginit/tiny-osm/pull/16)).
+- Relation assembly takes time linear in the size of the relation, including for many
+    overlapping or repeated ways ([#17](https://github.com/cheginit/tiny-osm/pull/17)).
+
+### Documentation
+
+- The contributing guide explains how to develop against recorded Overpass answers with
+    a local replay server ([#24](https://github.com/cheginit/tiny-osm/pull/24)).
+- The design record covers the even-odd assembly, the antimeridian cut, and the query
+    layout (D-03, D-04, D-05, D-16, D-17).
+
+### Internal Changes
+
+- The multipolygon engine is split into the `_grid`, `_index`, `_stitch`, `_fill`, and
+    `_antimeridian` modules ([#23](https://github.com/cheginit/tiny-osm/pull/23)).
+- A test checks relation fill against regions built independently with shapely, and an
+    offline test runs `fetch()` over HTTP against recorded answers
+    ([#22](https://github.com/cheginit/tiny-osm/pull/22),
+    [#24](https://github.com/cheginit/tiny-osm/pull/24)).
+- The offline tests run on every core with pytest-xdist, and the run time checks run
+    alone after them ([#21](https://github.com/cheginit/tiny-osm/pull/21),
+    [#24](https://github.com/cheginit/tiny-osm/pull/24)).
+- The source distribution ships only the package, tests, changelog, and authors, and the
+    changelog is written by hand ([#13](https://github.com/cheginit/tiny-osm/pull/13),
+    [#25](https://github.com/cheginit/tiny-osm/pull/25)).
+
+## v0.2.0 (2026-12-11)
 
 ### Added
 
@@ -192,7 +170,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project ad
 - Wait 30 s before querying a mirror again after it answers 429 by @cheginit
 - Try the next mirror when one answers 200 with an HTML error page by @cheginit
 
-## [0.1.0] - 2026-04-16
+## v0.1.0 (2026-04-16)
 
 ### Added
 
@@ -205,6 +183,3 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project ad
 - Element deduplication across tile boundaries
 - Module-level HTTP connection pooling for TLS reuse across `fetch` calls
 - Configurable logging via `configure_logger`
-
-[0.2.0]: https://github.com/cheginit/tiny-osm/compare/v0.1.0...v0.2.0
-[0.3.0]: https://github.com/cheginit/tiny-osm/compare/v0.2.0...v0.3.0

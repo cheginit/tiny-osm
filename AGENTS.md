@@ -167,11 +167,14 @@ recorded.
     `<type>/<short-description>` (`fix/overpass-mirrors`).
 - PRs fill in `.github/pull_request_template.md`. A PR names the issue it finishes with
     `Closes #N` in its description.
-- git-cliff generates the changelog from commit messages: `feat` lands under Added,
-    `fix` and `revert` under Fixed, `perf`, `refactor`, and `style` under Changed, and
-    `docs`, `test`, `chore`, `ci`, and `build` are skipped. Do not edit `CHANGELOG.md`
-    by hand; `pixi r -e dev changelog-update v<version>` adds the next release's section
-    above the previous one.
+- `CHANGELOG.md` is written by hand. A PR that changes what users see adds an entry
+    under `## Unreleased`, in the kind it belongs to: New Features, Breaking Changes,
+    Deprecations, Bug Fixes, Performance, Documentation, or Internal Changes. An entry
+    says what changed in the user's terms and ends with a link to its PR. The release PR
+    adds a short summary paragraph under the heading and runs
+    `pixi r -e dev changelog-update v<version>`, which heads the section as that
+    version, dated today, and opens a new Unreleased section. The release workflow
+    publishes that section as the GitHub release notes (`scripts/release_notes.py`).
 - `pixi r release v<version> [notes-file]` tags a commit already on `origin/main` and
     pushes that tag, which publishes to PyPI. Run it only when a maintainer asks.
 

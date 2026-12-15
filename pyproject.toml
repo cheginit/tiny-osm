@@ -41,7 +41,6 @@ urls.Issues = "https://github.com/cheginit/tiny-osm/issues"
 [dependency-groups]
 dev = [
   "geopandas>=1",
-  "git-cliff",
   "ipykernel",
   "ipywidgets",
   "jupytext",
@@ -113,9 +112,7 @@ release = { cmd = "git fetch origin main && git merge-base --is-ancestor HEAD or
 ] }
 
 [tool.pixi.feature.dev.tasks]
-# Preview unreleased changes without writing to CHANGELOG.md
-changelog = "git cliff -c pyproject.toml --unreleased"
-# Add the unreleased commits to CHANGELOG.md as the given version
+# Head the Unreleased section of CHANGELOG.md as the given version, dated today
 changelog-update = { cmd = "python scripts/changelog_update.py {{ version }}", args = [ { arg = "version" } ] }
 # Sync all percent-format .py scripts → paired .ipynb files
 nb-sync = "jupytext --sync docs/examples/*.py"
@@ -260,7 +257,7 @@ ignore_decorators = [
 min_confidence = 80
 
 [tool.pyproject-fmt]
-expand_tables = [ "tool.git-cliff", "tool.pixi" ]
+expand_tables = [ "tool.pixi" ]
 
 [tool.pyright]
 pythonVersion = "3.12"
@@ -321,96 +318,6 @@ report.exclude_lines = [
   "pragma: no cover",
 ]
 report.ignore_errors = true
-
-[tool.git-cliff.changelog]
-header = """
-# Changelog
-
-All notable changes to this project will be documented in this file.
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-"""
-body = """
-{%- macro remote_url() -%}
-  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
-{%- endmacro -%}
-
-{% if version -%}
-## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
-{% else -%}
-## [Unreleased]
-{% endif -%}
-
-{% for group, commits in commits | group_by(attribute="group") %}
-### {{ group }}
-{%- for commit in commits %}
-- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}\
-{{ commit.message | split(pat="\\n") | first | upper_first | trim }}\
-{% if commit.breaking %} (**breaking**){% endif %}\
-{% if commit.remote.username %} by @{{ commit.remote.username }}{% endif %}\
-{% if commit.remote.pr_number %} in \
-[#{{ commit.remote.pr_number }}]({{ self::remote_url() }}/pull/{{ commit.remote.pr_number }})\
-{% endif %}
-{%- endfor %}
-{% endfor %}
-
-{%- if github.contributors | filter(attribute="is_first_time", value=true) | length != 0 %}
-### New Contributors
-{% for contributor in github.contributors | filter(attribute="is_first_time", value=true) %}
-- @{{ contributor.username }} made their first contribution\
-{% if contributor.pr_number %} in \
-[#{{ contributor.pr_number }}]({{ self::remote_url() }}/pull/{{ contributor.pr_number }})\
-{% endif %}
-{%- endfor %}
-{% endif %}\n
-"""
-footer = """
-{%- macro remote_url() -%}
-  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
-{%- endmacro -%}
-
-{% for release in releases -%}
-{% if release.version -%}
-{% if release.previous.version -%}
-[{{ release.version | trim_start_matches(pat="v") }}]: \
-{{ self::remote_url() }}/compare/{{ release.previous.version }}...{{ release.version }}
-{% endif -%}
-{% else -%}
-{% if release.previous.version -%}
-[unreleased]: {{ self::remote_url() }}/compare/{{ release.previous.version }}...HEAD
-{% endif -%}
-{% endif -%}
-{% endfor %}"""
-trim = true
-
-[tool.git-cliff.git]
-conventional_commits = true
-filter_unconventional = true
-split_commits = false
-commit_parsers = [
-  { message = "^feat", group = "Added" },
-  { message = "^fix", group = "Fixed" },
-  { message = "^perf", group = "Changed" },
-  { message = "^refactor", group = "Changed" },
-  { message = "^revert", group = "Fixed" },
-  { message = "^style", group = "Changed" },
-  { message = "^docs", skip = true },
-  { message = "^test", skip = true },
-  { message = "^chore", skip = true },
-  { message = "^ci", skip = true },
-  { message = "^build", skip = true },
-  { message = "\\[skip ci\\]", skip = true },
-  { message = "^Merge", skip = true },
-]
-protect_breaking_commits = true
-filter_commits = false
-tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
-topo_order = false
-sort_commits = "newest"
-
-[tool.git-cliff.remote.github]
-owner = "cheginit"
-repo = "tiny-osm"
 
 [tool.jupytext]
 formats = "ipynb,py:percent"
