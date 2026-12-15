@@ -1714,17 +1714,15 @@ def _polygon_geometry(polygons: list[list[_Ring]]) -> dict[str, Any] | None:
     return {"type": "MultiPolygon", "coordinates": coordinates}
 
 
-def _east_of_180(*roles: list[_Ring]) -> list[list[_Ring]]:
-    """The ways of each role with every longitude west of a cut meridian moved 360 degrees east.
+def _cut_meridian(*roles: list[_Ring]) -> int | None:
+    """The longitude to cut the ways of *roles* at, or None when none jumps or no gap is left.
 
-    Only ways where a longitude jumps move.  The cut lies in the widest gap, the westmost
-    on a tie, between the longitudes that edges span, where an edge that jumps spans the
-    short way across +/-180.  An edge given an even number of times in one role cancels
-    and spans nothing.  The ways then run unbroken across the antimeridian, at x = 180
-    degrees, and no ring splits at the cut.  With no gap, the ways stay as given.
+    The cut lies in the widest gap, the westmost on a tie, between the longitudes that
+    edges span, where an edge that jumps spans the short way across +/-180.  An edge
+    given an even number of times in one role cancels and spans nothing.
     """
     if not any(_jumps(way, _HALF_TURN) for ways in roles for way in ways):
-        return list(roles)
+        return None
     counts: Counter[tuple[int, _Point, _Point]] = Counter(
         (i, min(p, q), max(p, q))
         for i, ways in enumerate(roles)
@@ -1741,7 +1739,7 @@ def _east_of_180(*roles: list[_Ring]) -> list[list[_Ring]]:
         else:
             spans.append((low, high))
     if not spans:
-        return list(roles)
+        return None
     spans.sort()
     reach, gap, cut = spans[0][1], 0, None
     for low, high in spans:
@@ -1750,6 +1748,16 @@ def _east_of_180(*roles: list[_Ring]) -> list[list[_Ring]]:
         reach = max(reach, high)
     if cut is None:
         logger.debug("ways that cover every longitude stay uncut at the antimeridian")
+    return cut
+
+
+def _east_of_180(*roles: list[_Ring]) -> list[list[_Ring]]:
+    """The ways of each role with every longitude west of the cut meridian moved 360 degrees east.
+
+    The ways then run unbroken across the antimeridian, at x = 180 degrees, and no ring
+    splits at the cut.  With no cut, the ways stay as given.
+    """
+    if (cut := _cut_meridian(*roles)) is None:
         return list(roles)
     return [
         [[(x + 2 * _HALF_TURN if x < cut else x, y) for x, y in way] for way in ways]
@@ -1810,7 +1818,7 @@ def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str,
         return None
 
     area = _is_closed(coords) and _is_area(tags)
-    if _jumps(coords, 180):
+    if _jumps(coords, 180) and (not area or _cut_meridian([_grid_way(coords)]) is not None):
         # The cut adds coordinates that no node holds, so the feature gets no node ids.
         shape = _cut_way(coords, way["id"], area=area)
         return None if shape is None else _make_feature("way", way["id"], shape, tags)

@@ -1892,6 +1892,19 @@ def test_relation_whose_edges_span_every_longitude_stays_uncut():
     assert all(abs(x) != 180 for r in coords for x, _ in r)
 
 
+def test_area_way_left_uncut_keeps_its_node_ids():
+    """Its edges span every longitude, so the way stays as given and its nodes still match."""
+    way = _way(
+        (-120.0, 81.0), (0.0, 80.0), (120.0, 80.0), (-120.0, 81.0), tags={"natural": "water"}
+    )
+    feature = _way_to_feature({**way, "nodes": [11, 12, 13, 11]}, node_ids=True)
+    assert feature is not None
+    assert feature["geometry"]["type"] == "Polygon"
+    at = {11: [-120.0, 81.0], 12: [0.0, 80.0], 13: [120.0, 80.0]}
+    ring = feature["geometry"]["coordinates"][0]
+    assert [at[n] for n in feature["properties"]["osm_nodes"]] == ring
+
+
 @pytest.mark.parametrize("tags", [{}, {"natural": "water"}], ids=["line", "area"])
 def test_way_with_node_ids_reads_its_coordinates_once(monkeypatch, tags):
     """A way with no jump pays for one pass over its points and one jump check."""
