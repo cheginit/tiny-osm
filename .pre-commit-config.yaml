@@ -1,3 +1,5 @@
+# Recorded Overpass answers stay byte for byte as the server sent them.
+exclude: ^tests/data/overpass/
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks
   rev: v6.0.0

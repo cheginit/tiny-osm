@@ -118,6 +118,7 @@ junit.xml
 .coverage
 *.egg-info
 data
+!/tests/data/
 .nox
 junit.xml
 
@@ -132,3 +133,6 @@ junit.xml
 # Claude Code skips AGENTS.md when a CLAUDE.md exists, so keep personal ones out.
 CLAUDE.md
 CLAUDE.local.md
+
+# Answers stored by tests/overpass_replay.py
+.overpass-store/

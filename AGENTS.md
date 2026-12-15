@@ -80,6 +80,9 @@ Apple Silicon, and on 64-bit Windows.
 | Docs, live preview         | `pixi r docs-serve`                 |
 | Notebooks, sync and run    | `pixi r nb-run`                     |
 | Notebooks, pair a new one  | `pixi r nb-pair`                    |
+| Overpass replay server     | `pixi r -e test315 overpass-replay` |
+| Same, recording misses     | `pixi r -e test315 overpass-record` |
+| Re-record test answers     | `pixi r -e test315 record-fixtures` |
 
 Environments: `dev`, `test312`, `test315`, `typecheck`, `lint`, `docs`.
 
@@ -88,6 +91,24 @@ lowest and highest supported Pythons, pass, plus `pixi r docs` when it touches `
 `README.md`, or `zensical.toml`. `.github/workflows/ci.yml` runs the first three, and
 `.github/workflows/docs.yml` builds the site on every PR and deploys `main` to GitHub
 Pages.
+
+### Working without Overpass
+
+Each Overpass query costs its server a slot and took 32 to 39 s on 2026-12-14, so
+iterate against recorded answers. `pixi r -e test315 overpass-replay` serves the answers
+in `.overpass-store/` (git-ignored) at `http://127.0.0.1:8765/api/interpreter`; point
+`fetch()` at it with `servers=[...]` or `TINY_OSM_SERVERS`. A query it has no answer for
+gets a 400. `overpass-record` serves the same store but sends each missing query to
+overpass-api.de, then VK Maps, one at a time, stores the answer, and stops recording
+after a 429. Pass another store directory, `--port`, or `--latency SECONDS` after the
+task name. A change to the query text needs new answers, since they are keyed by its
+SHA-256.
+
+`tests/test_replay.py` runs `fetch()` over HTTP on localhost against the real answers in
+`tests/data/overpass/`, offline and in CI. After a change to the query text it fails
+with that 400; `pixi r -e test315 record-fixtures` records new answers (two small
+queries), and the old files can then be deleted. pre-commit leaves that directory as
+recorded.
 
 ## Code style
 
