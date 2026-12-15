@@ -1714,24 +1714,34 @@ def _polygon_geometry(polygons: list[list[_Ring]]) -> dict[str, Any] | None:
     return {"type": "MultiPolygon", "coordinates": coordinates}
 
 
-def _east_of_180(ways: list[_Ring]) -> list[_Ring]:
-    """*ways* with every longitude west of a cut meridian moved 360 degrees east.
+def _east_of_180(*roles: list[_Ring]) -> list[list[_Ring]]:
+    """The ways of each role with every longitude west of a cut meridian moved 360 degrees east.
 
     Only ways where a longitude jumps move.  The cut lies in the widest gap, the westmost
     on a tie, between the longitudes that edges span, where an edge that jumps spans the
-    short way across +/-180.  The ways then run unbroken across the antimeridian, at x =
-    180 degrees, and no ring splits at the cut.  With no gap, the ways stay as given.
+    short way across +/-180.  An edge given an even number of times in one role cancels
+    and spans nothing.  The ways then run unbroken across the antimeridian, at x = 180
+    degrees, and no ring splits at the cut.  With no gap, the ways stay as given.
     """
-    if not any(_jumps(way, _HALF_TURN) for way in ways):
-        return ways
+    if not any(_jumps(way, _HALF_TURN) for ways in roles for way in ways):
+        return list(roles)
+    counts: Counter[tuple[int, _Point, _Point]] = Counter(
+        (i, min(p, q), max(p, q))
+        for i, ways in enumerate(roles)
+        for way in ways
+        for p, q in pairwise(way)
+    )
     spans: list[tuple[int, int]] = []
-    for way in ways:
-        for (x0, _), (x1, _) in pairwise(way):
-            low, high = min(x0, x1), max(x0, x1)
-            if high - low > _HALF_TURN:
-                spans += [(-_HALF_TURN, low), (high, _HALF_TURN)]
-            else:
-                spans.append((low, high))
+    for (_, (x0, _), (x1, _)), count in counts.items():
+        if count % 2 == 0:
+            continue
+        low, high = min(x0, x1), max(x0, x1)
+        if high - low > _HALF_TURN:
+            spans += [(-_HALF_TURN, low), (high, _HALF_TURN)]
+        else:
+            spans.append((low, high))
+    if not spans:
+        return list(roles)
     spans.sort()
     reach, gap, cut = spans[0][1], 0, None
     for low, high in spans:
@@ -1740,8 +1750,11 @@ def _east_of_180(ways: list[_Ring]) -> list[_Ring]:
         reach = max(reach, high)
     if cut is None:
         logger.debug("ways that cover every longitude stay uncut at the antimeridian")
-        return ways
-    return [[(x + 2 * _HALF_TURN if x < cut else x, y) for x, y in way] for way in ways]
+        return list(roles)
+    return [
+        [[(x + 2 * _HALF_TURN if x < cut else x, y) for x, y in way] for way in ways]
+        for ways in roles
+    ]
 
 
 def _clipped(ring: _Ring, *, east: bool) -> _Ring:
@@ -1781,7 +1794,7 @@ def _cut_polygons(rings: list[_Ring], relation_id: int) -> list[list[_Ring]]:
 def _cut_way(coords: list[list[float]], way_id: int, *, area: bool) -> dict[str, Any] | None:
     """The geometry of a way whose longitudes jump, cut at the antimeridian."""
     if area:
-        return _polygon_geometry(_cut_polygons(_east_of_180([_grid_way(coords)]), way_id))
+        return _polygon_geometry(_cut_polygons(_east_of_180([_grid_way(coords)])[0], way_id))
     parts = _cut_line(coords)
     return {"type": "MultiLineString", "coordinates": parts} if parts else None
 
@@ -1848,9 +1861,8 @@ def _relation_ways(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    n = len(ways["outer"])
-    shifted = _east_of_180([*ways["outer"], *ways["inner"]])
-    return shifted[:n], shifted[n:]
+    outer, inner = _east_of_180(ways["outer"], ways["inner"])
+    return outer, inner
 
 
 def _relation_fill(relation: dict[str, Any]) -> _EvenOdd | None:

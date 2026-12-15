@@ -1800,6 +1800,8 @@ def test_relation_ring_far_from_the_antimeridian_keeps_its_place(far, area):
 _JUMPING_BOX = [(178.0, 0.0), (-176.0, 0.0), (-176.0, 4.0), (178.0, 4.0), (178.0, 0.0)]
 _BOX_IN_IT = [(-179.0, 1.0), (-178.0, 1.0), (-178.0, 3.0), (-179.0, 3.0), (-179.0, 1.0)]
 _DOUBLED = [(-179.0, 1.0), (0.5, 1.0)]
+_THIN_JUMPING_BOX = [(179.0, 0.0), (-179.0, 0.0), (-179.0, 1.0), (179.0, 1.0), (179.0, 0.0)]
+_ROUND_THE_WORLD = [(-179.0, 6.0), (0.0, 6.0), (179.0, 6.0)]
 
 
 @pytest.mark.parametrize(
@@ -1819,6 +1821,22 @@ _DOUBLED = [(-179.0, 1.0), (0.5, 1.0)]
             for role in ("inner", "outer")
             for inner in (_BOX_IN_IT, [*_BOX_IN_IT[1:], _BOX_IN_IT[1]])
         ),
+        *(
+            (
+                [("outer", _THIN_JUMPING_BOX), (role, _ROUND_THE_WORLD), (role, _ROUND_THE_WORLD)],
+                2,
+                2,
+            )
+            for role in ("inner", "outer")
+        ),
+        (
+            [
+                ("outer", _THIN_JUMPING_BOX),
+                ("inner", [*_ROUND_THE_WORLD, *_ROUND_THE_WORLD[-2::-1]]),
+            ],
+            2,
+            2,
+        ),
         (
             [
                 ("outer", [(-10.0, 0.0), (100.0, 0.0), (-170.0, 0.0), (-170.0, 1.0)]),
@@ -1834,6 +1852,9 @@ _DOUBLED = [(-179.0, 1.0), (0.5, 1.0)]
         "doubled inner path, hole rotated",
         "doubled outer path",
         "doubled outer path, hole rotated",
+        "doubled inner path round the world",
+        "doubled outer path round the world",
+        "path round the world and back",
         "strip across 0 and the antimeridian",
     ],
 )
