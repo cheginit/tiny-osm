@@ -61,8 +61,8 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 ### D-02: Blocking API, one request at a time
 
 - **Status:** accepted, 2026-12-10.
-- **Decision:** `fetch()` is blocking, and it sends its queries (one per tile and tag
-    filter) one after another. No public or internal async API exists.
+- **Decision:** `fetch()` is blocking, and it sends its queries (one per tile) one after
+    another. No public or internal async API exists.
 - **Why:** Each Overpass server limits concurrent queries per IP (overpass-api.de runs a
     slot system; ovp.dresel.systems allows four), and its operators ban IPs that keep
     querying after a 429. Most bounding boxes are one tile, and the server's query time
@@ -77,10 +77,11 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     outer and inner rings taken by block, and rings stitched from each role's noded
     edges of odd count alone, since 2026-12-14.
 - **Decision:** `fetch()` returns a GeoJSON `FeatureCollection` dict built from the
-    Overpass `out geom` answer: rings are stitched from member ways, wound per RFC 7946
-    (shells counterclockwise, holes clockwise), and the OSM polygon-features rules
-    decide which closed ways are areas. Each feature carries `osm_type` and `osm_id` in
-    its properties next to the OSM tags.
+    Overpass answer, which carries each way's and each relation member's coordinates
+    inline (`out geom`, or `out tags geom` for ways without node ids, D-17): rings are
+    stitched from member ways, wound per RFC 7946 (shells counterclockwise, holes
+    clockwise), and the OSM polygon-features rules decide which closed ways are areas.
+    Each feature carries `osm_type` and `osm_id` in its properties next to the OSM tags.
 - **Relations:** a multipolygon or boundary relation covers the points that an odd
     number of its rings surround, outer and inner alike, provided the points lie in the
     outer cover: inside an odd number of the rings of one block of outer rings. Rings
@@ -393,8 +394,9 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     escaped `.` stays escaped, since decoding it can form a dot segment that names
     another path; a URL with a path, no fragment, and neither keeps the key it had in
     0.2.0. An unreadable file, or one that a mirror's answer would fail as an error
-    (D-13), is logged and fetched again. Entries never expire. Without either setting
-    nothing is cached.
+    (D-13), is logged and fetched again. Entries never expire. A change to the query
+    text, such as one query per tile and lean way output (D-04, D-17), misses every
+    entry written before it once. Without either setting nothing is cached.
 - **Why:** Reruns in CI, notebooks, and Lambda repeat the same queries, and every repeat
     spends a slot on a shared server (D-07). The query text holds the bounding box,
     filter, node choice, and date. The servers belong in the key because a regional
