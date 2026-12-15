@@ -101,6 +101,10 @@ Pages.
     deselects them, so every pytest call runs offline unless it passes `-m network`
     (`test-network`) or `-m ''` (`test-all`). `.github/workflows/network.yml` runs them
     weekly.
+- `addopts` runs the offline tests on every core (`-n auto --dist loadgroup`); the run
+    time checks in `tests/test_geojson.py` carry `xdist_group("timing")` and share one
+    worker. `test-network` and `test-all` pass `-n 0`, so a live server never sees two
+    queries from the suite at once.
 
 ## Gotchas
 
