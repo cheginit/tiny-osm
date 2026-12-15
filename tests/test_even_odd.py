@@ -16,10 +16,10 @@ import pytest
 import shapely
 from shapely.geometry import LinearRing, LineString, MultiPolygon, Point, Polygon, shape
 
-from tiny_osm._fill import _node
-from tiny_osm._geojson import _relation_fill, _relation_to_feature, _relation_ways
-from tiny_osm._grid import _angle_key
-from tiny_osm._stitch import _paths, _Walks
+from tiny_osm._fill import node_ways
+from tiny_osm._geojson import relation_fill, relation_to_feature, relation_ways
+from tiny_osm._grid import angle_key
+from tiny_osm._stitch import Walks, ring_paths
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -60,7 +60,7 @@ def _area(ring: _Grid) -> Any:
 
 def _relation_rings(relation: dict[str, Any]) -> tuple[list[_Grid], list[_Grid]]:
     """The outer and the inner rings that the code fills, in grid units."""
-    fill = _relation_fill(relation)
+    fill = relation_fill(relation)
     rings = [] if fill is None else fill.rings
     n = 0 if fill is None else fill.outers
     return rings[:n], rings[n:]
@@ -225,7 +225,7 @@ def _snap_slack(relation: dict[str, Any]) -> float:
 
 def _check(relation: dict[str, Any], expected: Any) -> Any:
     """Check the fill against *expected*, in grid units, and return it."""
-    feature = _relation_to_feature(relation)
+    feature = relation_to_feature(relation)
     got = Polygon() if feature is None else _grid_shape(feature["geometry"])
     # RFC 7946: shells counterclockwise, holes clockwise.
     assert all(
@@ -482,7 +482,7 @@ def test_hole_inscribed_in_its_shell_splits_it_at_each_contact(seed):
             hole.append((ax + (bx - ax) // 10 * t, ay + (by - ay) // 10 * t))
         hole = _close(hole[::-1] if rng.random() < 0.5 else hole)
         degrees = [[(x / 1e7, y / 1e7) for x, y in ring] for ring in (shell, hole)]
-        feature = _relation_to_feature(_relation([("outer", degrees[0]), ("inner", degrees[1])]))
+        feature = relation_to_feature(_relation([("outer", degrees[0]), ("inner", degrees[1])]))
         assert feature is not None
         geometry = feature["geometry"]
         assert geometry["type"] == "MultiPolygon"
@@ -498,7 +498,7 @@ _NOTCHED = _close([(0, 0), (4, 0), (4, 6), (2.5, 6), (2.5, 2), (1.5, 2), (1.5, 6
 
 def _notch_fill(other: _Coords, hole: _Coords) -> tuple[Any, Any]:
     """The fill of a shell, a second shell in its notch, and a hole crossing both, and its area."""
-    feature = _relation_to_feature(
+    feature = relation_to_feature(
         _relation([("outer", _NOTCHED), ("outer", other), ("inner", hole)])
     )
     assert feature is not None
@@ -778,7 +778,7 @@ def test_duplicate_member_ways_cancel_in_every_member_order():
     inners = [("inner", [p, u, v, p]), *[("inner", [p, u])] * 2, *[("inner", [p, w, u])] * 2]
     areas = set()
     for order in permutations(inners):
-        feature = _relation_to_feature(_relation([outer, *order]))
+        feature = relation_to_feature(_relation([outer, *order]))
         assert feature is not None
         got = shape(feature["geometry"])
         assert got.is_valid
@@ -876,13 +876,13 @@ _STRAYS = [
 @pytest.mark.parametrize(("members", "area"), [c[1:] for c in _STRAYS], ids=[c[0] for c in _STRAYS])
 def test_edges_on_no_ring_drop_in_every_variant(members, area):
     """A spur, a stray path, or a tail drops; the rings it touches stay, in every variant."""
-    first = _relation_to_feature(_relation(members))
+    first = relation_to_feature(_relation(members))
     assert first is not None
     got = shape(first["geometry"])
     assert got.is_valid
     assert got.area == area
     for variant in _stitch_variants(members):
-        assert _relation_to_feature(_relation(variant)) == first
+        assert relation_to_feature(_relation(variant)) == first
 
 
 def test_inner_rings_sharing_a_way_given_once_keep_one_outline():
@@ -899,7 +899,7 @@ def test_inner_rings_sharing_a_way_given_once_keep_one_outline():
         [(2, 1), (3, 1), (3, 2), (2, 2)],
     )
     members = [("outer", _square(0, 6)), ("inner", left), ("inner", shared), ("inner", right)]
-    first = _relation_to_feature(_relation(members))
+    first = relation_to_feature(_relation(members))
     assert first is not None
     assert shape(first["geometry"]).equals(Polygon(_square(0, 6), [_box(2, 1, 3, 2)]))
     variants = list(_stitch_variants(members))
@@ -907,7 +907,7 @@ def test_inner_rings_sharing_a_way_given_once_keep_one_outline():
     variants.append([members[0], ("inner", [*shared, *left[-2::-1]]), ("inner", right)])
     variants.append([members[0], ("inner", [*right, *left[-2::-1]]), ("inner", shared)])
     for variant in variants:
-        assert _relation_to_feature(_relation(variant)) == first
+        assert relation_to_feature(_relation(variant)) == first
 
 
 @pytest.mark.parametrize(
@@ -920,16 +920,16 @@ def test_inner_rings_sharing_a_way_given_once_keep_one_outline():
     ids=["shells touching at a vertex", "U hole and cap", "nested rings"],
 )
 def test_valid_relation_output_does_not_depend_on_its_ways(members):
-    first = _relation_to_feature(_relation(members))
+    first = relation_to_feature(_relation(members))
     for variant in _stitch_variants(members):
-        assert _relation_to_feature(_relation(variant)) == first
+        assert relation_to_feature(_relation(variant)) == first
 
 
 def test_doubled_spur_edge_drops_with_the_spur():
     """A doubled edge lies on no bridge, but alone it bounds nothing."""
     spur = [("outer", [(0, 0), (-2, -2), (-3, -2)]), ("outer", [(-3, -2), (-2, -2)])]
     for variant in _stitch_variants([*_HALVES, *spur]):
-        feature = _relation_to_feature(_relation(variant))
+        feature = relation_to_feature(_relation(variant))
         assert feature is not None
         assert shape(feature["geometry"]).area == 16
 
@@ -937,7 +937,7 @@ def test_doubled_spur_edge_drops_with_the_spur():
 def test_spur_given_twice_cancels_and_once_drops():
     spur = ("outer", [(0, 0), (-2, -2)])
     for members in ([*_HALVES, spur, spur], [*_HALVES, spur, spur, spur]):
-        feature = _relation_to_feature(_relation(members))
+        feature = relation_to_feature(_relation(members))
         assert feature is not None
         assert shape(feature["geometry"]).area == 16
 
@@ -953,7 +953,7 @@ def test_spur_given_twice_cancels_and_once_drops():
 )
 def test_repeated_and_snapped_points_add_no_edge(way):
     for variant in _stitch_variants([("outer", way)]):
-        feature = _relation_to_feature(_relation(variant))
+        feature = relation_to_feature(_relation(variant))
         assert feature is not None
         assert shape(feature["geometry"]).area == 16
 
@@ -974,12 +974,12 @@ def _orders_and_directions(members: list[tuple[str, _Coords]]) -> list[list[tupl
 
 def _one_output(variants: list[list[tuple[str, _Coords]]], area: float) -> None:
     """Every variant gives the first one's output, which matches the reference and *area*."""
-    first = _relation_to_feature(_relation(variants[0]))
+    first = relation_to_feature(_relation(variants[0]))
     assert first is not None
     assert shape(first["geometry"]).area == pytest.approx(area)
     for variant in variants:
         relation = _relation(variant)
-        assert _relation_to_feature(relation) == first
+        assert relation_to_feature(relation) == first
         _check(relation, _reference(relation))
 
 
@@ -1071,12 +1071,12 @@ def _straight_run(ring: _Coords, k: int) -> _Coords:
 
 def _assert_angles_are_distinct(relation: dict[str, Any]) -> None:
     """No two paths leave a junction on one ray once the ways are noded."""
-    outer_ways, inner_ways = _relation_ways(relation)
-    noded = _node([*outer_ways, *inner_ways], len(outer_ways))[0]
+    outer_ways, inner_ways = relation_ways(relation)
+    noded = node_ways([*outer_ways, *inner_ways], len(outer_ways))[0]
     for ways in (noded[: len(outer_ways)], noded[len(outer_ways) :]):
-        paths, _ = _paths(ways)
-        for p, ends in _Walks(paths).at.items():
-            key = _angle_key(p)
+        paths, _ = ring_paths(ways)
+        for p, ends in Walks(paths).at.items():
+            key = angle_key(p)
             firsts = [paths[e >> 1][1] if e % 2 == 0 else paths[e >> 1][-2] for e in ends]
             assert all(key(a) < key(b) for a, b in pairwise(firsts))
 
@@ -1106,7 +1106,7 @@ def test_doubled_paths_and_spurs_fill_alike_in_every_split(seed):
         rng.shuffle(second)
         relation = _relation(first)
         _check(relation, _reference(relation))
-        assert _relation_to_feature(_relation(second)) == _relation_to_feature(relation)
+        assert relation_to_feature(_relation(second)) == relation_to_feature(relation)
         _assert_angles_are_distinct(relation)
 
 

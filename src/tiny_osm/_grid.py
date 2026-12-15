@@ -4,8 +4,6 @@ Relations are assembled on the OSM grid of 1e-7 degrees, in integer units, where
 predicate here (turn, containment, crossing point) is exact.
 """
 
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
-
 from __future__ import annotations
 
 from functools import cmp_to_key
@@ -16,41 +14,41 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 
-def _is_closed(coords: Sequence[Sequence[float]]) -> bool:
+def is_closed(coords: Sequence[Sequence[float]]) -> bool:
     """A ring needs at least 4 points (3 unique + closure) and equal endpoints."""
     return len(coords) >= 4 and coords[0] == coords[-1] and len({(x, y) for x, y in coords}) >= 3
 
 
 # Relations are assembled on the OSM grid of 1e-7 degrees, in integer units, where every
 # predicate is exact.
-_Point = tuple[int, int]
+Point = tuple[int, int]
 
 
-_Ring = list[_Point]
+Ring = list[Point]
 
 
-def _grid_way(coords: list[list[float]]) -> _Ring:
+def grid_way(coords: list[list[float]]) -> Ring:
     """*coords* on the 1e-7 degree grid, in integer units.
 
     Overpass sends at most 7 decimals, which round back to the same floats.  Repeats that
-    snapping makes split off as degenerate loops in `_split_at_repeats`.
+    snapping makes split off as degenerate loops in `split_at_repeats`.
     """
     return [(round(x * 1e7), round(y * 1e7)) for x, y in coords]
 
 
-_Box = tuple[int, int, int, int]
+Box = tuple[int, int, int, int]
 
 
-def _turn(o: _Point, a: _Point, b: _Point) -> int:
+def orientation(o: Point, a: Point, b: Point) -> int:
     """Twice the signed area of *o*, *a*, *b*: positive when *b* lies left of the line *o*-*a*."""
     return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 
 
-def _angle_key(p: _Point) -> Callable[[_Point], Any]:
+def angle_key(p: Point) -> Callable[[Point], Any]:
     """A sort key that orders points counterclockwise around *p*, from the angle -pi."""
     px, py = p
 
-    def compare(a: _Point, b: _Point) -> int:
+    def compare(a: Point, b: Point) -> int:
         ax, ay, bx, by = a[0] - px, a[1] - py, b[0] - px, b[1] - py
         # Angles in (-pi, 0] come before angles in (0, pi].
         if (low := ay < 0 or (ay == 0 and ax > 0)) != (by < 0 or (by == 0 and bx > 0)):
@@ -61,12 +59,12 @@ def _angle_key(p: _Point) -> Callable[[_Point], Any]:
     return cmp_to_key(compare)
 
 
-def _area2(ring: _Ring) -> int:
+def area2(ring: Ring) -> int:
     """Twice the shoelace area of a closed ring, positive when it runs counterclockwise."""
     return sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in pairwise(ring))
 
 
-def _on_segment(p: _Point, a: _Point, b: _Point) -> bool:
+def on_segment(p: Point, a: Point, b: Point) -> bool:
     """Return ``True`` if *p* lies on segment *a*-*b*."""
     (x, y), (x0, y0), (x1, y1) = p, a, b
     return (
@@ -76,7 +74,7 @@ def _on_segment(p: _Point, a: _Point, b: _Point) -> bool:
     )
 
 
-def _in_pixel(p: _Point, a: _Point, b: _Point) -> bool:
+def in_pixel(p: Point, a: Point, b: Point) -> bool:
     """Return ``True`` if segment *a*-*b* meets the pixel of the grid point *p*.
 
     The pixel of ``(x, y)`` is ``[x - 1/2, x + 1/2) x [y - 1/2, y + 1/2)``, so the pixels
@@ -98,11 +96,11 @@ def _in_pixel(p: _Point, a: _Point, b: _Point) -> bool:
     return True
 
 
-def _crossing(p1: _Point, p2: _Point, q1: _Point, q2: _Point) -> _Point | None:
+def crossing(p1: Point, p2: Point, q1: Point, q2: Point) -> Point | None:
     """The grid point nearest where segments *p1*-*p2* and *q1*-*q2* properly cross, if they do.
 
     A coordinate halfway between grid points rounds up, so the crossing lies in the point's
-    pixel (see `_in_pixel`).
+    pixel (see `in_pixel`).
     """
     (ax, ay), (bx, by), (cx, cy), (dx, dy) = p1, p2, q1, q2
     ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
@@ -116,11 +114,11 @@ def _crossing(p1: _Point, p2: _Point, q1: _Point, q2: _Point) -> _Point | None:
     return ax + (2 * t * ux + den) // (2 * den), ay + (2 * t * uy + den) // (2 * den)
 
 
-def _ring_box(ring: _Ring) -> _Box:
+def ring_box(ring: Ring) -> Box:
     xs, ys = [p[0] for p in ring], [p[1] for p in ring]
     return min(xs), max(xs), min(ys), max(ys)
 
 
-def _by_angle(p: _Point, ends: list[_Point]) -> None:
+def by_angle(p: Point, ends: list[Point]) -> None:
     """Sort *ends* counterclockwise around *p*, from the angle -pi."""
-    ends.sort(key=_angle_key(p))
+    ends.sort(key=angle_key(p))

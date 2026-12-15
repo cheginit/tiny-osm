@@ -4,8 +4,6 @@ Box pairing, stabbing structures for point location, and the Bentley-Ottmann sty
 that finds where edges touch or cross.
 """
 
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
-
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
@@ -17,13 +15,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-from tiny_osm._grid import _Box, _crossing, _on_segment, _Point, _Ring, _turn
+from tiny_osm._grid import Box, Point, Ring, crossing, on_segment, orientation
 
-# Pairs per box, past which `_touching_boxes` gives up on boxes that overlap heavily.
+# Pairs per box, past which `touching_boxes` gives up on boxes that overlap heavily.
 _BOX_PAIRS = 64
 
 
-def _touching_boxes(boxes: list[_Box], *, bounded: bool = False) -> list[tuple[int, int]] | None:
+def touching_boxes(boxes: list[Box], *, bounded: bool = False) -> list[tuple[int, int]] | None:
     """Pairs of boxes ``(xmin, xmax, ymin, ymax)`` that overlap or touch.
 
     A sweep in x keeps the open boxes in rows about one box tall, so a box meets only the
@@ -89,22 +87,22 @@ class _Spans:
                 node = None
 
 
-class _Chains:
+class Chains:
     """A ring cut into chains monotone in both x and y, so a chain's ends bound its box.
 
     Each chain lists its vertices by ascending x, with the ring index of its first vertex
     and the step, 1 or -1, to the next one's.  A monotone chain cannot cross itself.
     """
 
-    def _add(self, ring: _Ring, start: int, end: int, kind: tuple[bool, bool]) -> None:
+    def _add(self, ring: Ring, start: int, end: int, kind: tuple[bool, bool]) -> None:
         self.kinds.append(kind)
         if kind[0]:
             self.chains.append((ring[start : end + 1], start, 1))
         else:
             self.chains.append((ring[start : end + 1][::-1], end, -1))
 
-    def __init__(self, ring: _Ring) -> None:
-        self.chains: list[tuple[_Ring, int, int]] = []
+    def __init__(self, ring: Ring) -> None:
+        self.chains: list[tuple[Ring, int, int]] = []
         # Whether x and y rise along each chain in ring order.
         self.kinds: list[tuple[bool, bool]] = []
         (x0, y0), (x1, y1) = ring[0], ring[1]
@@ -133,7 +131,7 @@ class _Chains:
         (cx, cy), (dx, dy) = self.kinds[c], self.kinds[d]
         return (cx and dx) or (cy and dy)
 
-    def holds(self, point: _Point) -> bool:
+    def holds(self, point: Point) -> bool:
         """Whether *point* lies on the ring."""
         x, y = point
         if self.columns is None:
@@ -145,12 +143,12 @@ class _Chains:
                     islice(pts, max(bisect_left(pts, x, key=lambda p: p[0]) - 1, 0), None)
                 )
                 if any(
-                    _on_segment(point, a, b) for a, b in takewhile(lambda e: e[0][0] <= x, edges)
+                    on_segment(point, a, b) for a, b in takewhile(lambda e: e[0][0] <= x, edges)
                 ):
                     return True
         return False
 
-    def contains(self, point: _Point, scale: int = 1) -> bool:
+    def contains(self, point: Point, scale: int = 1) -> bool:
         """Ray-casting test for the point *point* / *scale*, off the ring."""
         x, y = point
         self.scans += 1
@@ -168,13 +166,13 @@ class _Chains:
         return inside
 
 
-_Edge = tuple[int, int]  # a ring and the index of the edge's first vertex in it
+Edge = tuple[int, int]  # a ring and the index of the edge's first vertex in it
 
 
-_Segment = tuple[_Point, _Point, int, int]  # an edge not upright: left end, right end, ring, index
+Segment = tuple[Point, Point, int, int]  # an edge not upright: left end, right end, ring, index
 
 
-def _above(e: _Segment, t: _Segment) -> bool:
+def _above(e: Segment, t: Segment) -> bool:
     """Whether segment *e* lies above *t*, where both span the x of the later left end.
 
     Segments through one point there compare by direction, and overlapping ones by index.
@@ -183,34 +181,34 @@ def _above(e: _Segment, t: _Segment) -> bool:
         return False
     (a, b, *ie), (c, d, *it) = e, t
     if a[0] >= c[0]:
-        if turn := _turn(c, d, a):
+        if turn := orientation(c, d, a):
             return turn > 0
-    elif turn := _turn(a, b, c):
+    elif turn := orientation(a, b, c):
         return turn < 0
     if turn := (d[0] - c[0]) * (b[1] - a[1]) - (d[1] - c[1]) * (b[0] - a[0]):
         return turn > 0
     return ie > it
 
 
-def _reaches(e: _Segment, t: _Segment) -> bool:
+def _reaches(e: Segment, t: Segment) -> bool:
     """Whether segment *e* is *t* or lies above it (see `_above`)."""
     return e is t or _above(e, t)
 
 
-def _crosses(e: _Segment, t: _Segment) -> bool:
-    return _crossing(e[0], e[1], t[0], t[1]) is not None
+def _crosses(e: Segment, t: Segment) -> bool:
+    return crossing(e[0], e[1], t[0], t[1]) is not None
 
 
-# A block of `_Blocks` splits past twice this many items and merges under half of it.
-_LOAD = 256
+# A block of `Blocks` splits past twice this many items and merges under half of it.
+LOAD = 256
 
 
-class _Blocks[T]:
-    """A list in an order its caller keeps, stored in blocks of at most ``2 * _LOAD`` items.
+class Blocks[T]:
+    """A list in an order its caller keeps, stored in blocks of at most ``2 * LOAD`` items.
 
     A position, a block and an index in it, comes from bisecting the blocks by their last
     items and then one block.  An insert or delete shifts the rest of one block, and a
-    split or merge the list of blocks, so each costs O(log n + _LOAD + n / _LOAD) (the
+    split or merge the list of blocks, so each costs O(log n + LOAD + n / LOAD) (the
     blocked list of G. Jenks's sortedcontainers).
     """
 
@@ -250,8 +248,8 @@ class _Blocks[T]:
             blocks.append([])
         block = blocks[b]
         block.insert(i, item)
-        if len(block) > 2 * _LOAD:
-            blocks[b : b + 1] = [block[:_LOAD], block[_LOAD:]]
+        if len(block) > 2 * LOAD:
+            blocks[b : b + 1] = [block[:LOAD], block[LOAD:]]
         return below, above
 
     def pop(self, pos: tuple[int, int]) -> tuple[T | None, T | None]:
@@ -262,30 +260,30 @@ class _Blocks[T]:
         blocks, (b, i) = self.blocks, pos
         block = blocks[b]
         del block[i]
-        if len(block) < _LOAD // 2 and len(blocks) > 1:
+        if len(block) < LOAD // 2 and len(blocks) > 1:
             c = min(b, len(blocks) - 2)
             merged = blocks[c] + blocks[c + 1]
             half = len(merged) // 2
-            parts = [merged] if len(merged) <= 2 * _LOAD else [merged[:half], merged[half:]]
+            parts = [merged] if len(merged) <= 2 * LOAD else [merged[:half], merged[half:]]
             blocks[c : c + 2] = parts
         elif not block:
             del blocks[b]
         return below, above
 
 
-class _Sweep:
+class Sweep:
     """Segments that do not cross, from bottom to top along a vertical line swept in x.
 
     The line at x holds the segments whose x span ``[left, right)`` holds x.  Their order
-    does not change while they are on it, so the line keeps them in a `_Blocks`.
+    does not change while they are on it, so the line keeps them in a `Blocks`.
     """
 
     def __init__(self) -> None:
-        self.starts: dict[int, list[_Segment]] = defaultdict(list)
-        self.ends: dict[int, list[_Segment]] = defaultdict(list)
-        self.line: _Blocks[_Segment] = _Blocks()
+        self.starts: dict[int, list[Segment]] = defaultdict(list)
+        self.ends: dict[int, list[Segment]] = defaultdict(list)
+        self.line: Blocks[Segment] = Blocks()
 
-    def add(self, p: _Point, q: _Point, ring: int, index: int) -> None:
+    def add(self, p: Point, q: Point, ring: int, index: int) -> None:
         a, b = (p, q) if p < q else (q, p)
         self.starts[a[0]].append(segment := (a, b, ring, index))
         self.ends[b[0]].append(segment)
@@ -312,13 +310,13 @@ class _Sweep:
                 return False
         return True
 
-    def around(self, p: _Point) -> tuple[_Segment | None, Iterator[_Segment]]:
+    def around(self, p: Point) -> tuple[Segment | None, Iterator[Segment]]:
         """The segment on the line right below *p*, and those through *p* from bottom to top."""
         line = self.line
-        pos = line.find(lambda e: _turn(e[0], e[1], p) <= 0)
-        return line.before(pos), takewhile(lambda e: not _turn(e[0], e[1], p), line.walk(pos))
+        pos = line.find(lambda e: orientation(e[0], e[1], p) <= 0)
+        return line.before(pos), takewhile(lambda e: not orientation(e[0], e[1], p), line.walk(pos))
 
-    def between(self, p: _Point, q: _Point) -> Iterator[_Segment]:
+    def between(self, p: Point, q: Point) -> Iterator[Segment]:
         """The segments on the line that pass strictly between *p* and *q*, right above it."""
-        pos = self.line.find(lambda e: _turn(e[0], e[1], p) < 0)
-        return takewhile(lambda e: _turn(e[0], e[1], q) > 0, self.line.walk(pos))
+        pos = self.line.find(lambda e: orientation(e[0], e[1], p) < 0)
+        return takewhile(lambda e: orientation(e[0], e[1], q) > 0, self.line.walk(pos))

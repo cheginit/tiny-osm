@@ -17,7 +17,7 @@ Geometry rules
   Untagged nodes that appear in Overpass responses are orphan geometry
   primitives and are silently dropped.
 * ``way`` elements become ``LineString`` features, unless the way is
-  closed and its tags mark it as an area (see :func:`_is_area`) - in
+  closed and its tags mark it as an area (see :func:`is_area`) - in
   which case it becomes a ``Polygon``.
 * ``relation`` elements become ``Polygon`` or ``MultiPolygon`` features
   **only when ``type=multipolygon`` or ``type=boundary``**, whose ``outer`` and
@@ -28,25 +28,23 @@ Geometry rules
   (RFC 7946 section 3.1.9).
 """
 
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
-
 from __future__ import annotations
 
 from itertools import pairwise
 from typing import Any, TypeGuard
 
 from tiny_osm._antimeridian import (
-    _HALF_TURN,
-    _cut_meridian,
-    _cut_polygons,
-    _cut_way,
-    _east_of_180,
-    _jumps,
+    HALF_TURN,
+    cut_meridian,
+    cut_polygons,
+    cut_way,
+    east_of_180,
+    jumps,
 )
-from tiny_osm._fill import _EvenOdd, _node, _polygon_geometry
-from tiny_osm._grid import _grid_way, _is_closed, _Ring
+from tiny_osm._fill import EvenOdd, node_ways, polygon_geometry
+from tiny_osm._grid import Ring, grid_way, is_closed
 from tiny_osm._logging import logger
-from tiny_osm._stitch import _assemble_rings, _odd_edges
+from tiny_osm._stitch import assemble_rings, odd_edges
 
 __all__ = ["FeatureMerger", "elements_to_features"]
 
@@ -97,7 +95,7 @@ _POLYGON_RULES: dict[str, tuple[str, frozenset[str]]] = {
 }
 
 
-def _is_area(tags: dict[str, str]) -> bool:
+def is_area(tags: dict[str, str]) -> bool:
     """Return ``True`` if a closed way's tags imply a polygon geometry.
 
     ``area=no`` makes it a line; otherwise any tag that ``_POLYGON_RULES`` counts makes
@@ -170,7 +168,7 @@ def _make_feature(
     }
 
 
-def _node_to_feature(node: dict[str, Any]) -> dict[str, Any] | None:
+def node_to_feature(node: dict[str, Any]) -> dict[str, Any] | None:
     tags = node.get("tags")
     if not tags:
         return None  # orphan member node - drop
@@ -184,7 +182,7 @@ def _node_to_feature(node: dict[str, Any]) -> dict[str, Any] | None:
     )
 
 
-def _signed_area(ring: list[list[float]]) -> float:
+def signed_area(ring: list[list[float]]) -> float:
     """Shoelace area of a closed ring, positive when it runs counterclockwise."""
     # Relative to the first vertex: products of raw lon/lat cancel below ~1e-12 deg².
     ox, oy = ring[0]
@@ -195,11 +193,11 @@ def _signed_area(ring: list[list[float]]) -> float:
 def _wound(rings: list[list[list[float]]]) -> list[list[list[float]]]:
     """Polygon rings in RFC 7946 order: the shell counterclockwise, holes clockwise."""
     return [
-        ring if (_signed_area(ring) > 0) == (i == 0) else ring[::-1] for i, ring in enumerate(rings)
+        ring if (signed_area(ring) > 0) == (i == 0) else ring[::-1] for i, ring in enumerate(rings)
     ]
 
 
-def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str, Any] | None:
+def way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str, Any] | None:
     tags = way.get("tags") or {}
     geometry = way.get("geometry")
     if not geometry:
@@ -209,10 +207,10 @@ def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str,
     if len(coords) < 2:
         return None
 
-    area = _is_closed(coords) and _is_area(tags)
-    if _jumps(coords, 180) and (not area or _cut_meridian([_grid_way(coords)]) is not None):
+    area = is_closed(coords) and is_area(tags)
+    if jumps(coords, 180) and (not area or cut_meridian([grid_way(coords)]) is not None):
         # The cut adds coordinates that no node holds, so the feature gets no node ids.
-        shape = _cut_way(coords, way["id"], area=area)
+        shape = cut_way(coords, way["id"], area=area)
         return None if shape is None else _make_feature("way", way["id"], shape, tags)
     if area:
         shape = {"type": "Polygon", "coordinates": _wound([coords])}
@@ -239,11 +237,11 @@ def _way_to_feature(way: dict[str, Any], *, node_ids: bool = False) -> dict[str,
 _AREA_RELATIONS = frozenset({"multipolygon", "boundary"})
 
 
-def _relation_ways(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
+def relation_ways(relation: dict[str, Any]) -> tuple[list[Ring], list[Ring]]:
     """The outer and inner member ways of an area relation on the grid; none for other relations."""
     if (relation.get("tags") or {}).get("type") not in _AREA_RELATIONS:
         return [], []
-    ways: dict[str, list[_Ring]] = {"outer": [], "inner": []}
+    ways: dict[str, list[Ring]] = {"outer": [], "inner": []}
     for member in relation.get("members", []):
         if member.get("type") != "way":
             continue
@@ -257,53 +255,53 @@ def _relation_ways(relation: dict[str, Any]) -> tuple[list[_Ring], list[_Ring]]:
         # osmnx + JOSM convention for legacy relations.
         role = member.get("role") or "outer"
         if role in ways:
-            ways[role].append(_grid_way(coords))
+            ways[role].append(grid_way(coords))
         else:
             logger.debug(f"relation {relation['id']}: ignoring member with role {role!r}")
 
-    outer, inner = _east_of_180(ways["outer"], ways["inner"])
+    outer, inner = east_of_180(ways["outer"], ways["inner"])
     return outer, inner
 
 
-def _relation_fill(relation: dict[str, Any]) -> _EvenOdd | None:
+def relation_fill(relation: dict[str, Any]) -> EvenOdd | None:
     """The even-odd fill of an area relation's rings; None when it has no outer ring.
 
     Outer ways whose every edge cancels by parity fill nothing, which is a fill all the same.
 
-    The ways of each role are noded (see `_node`) unless their rings hold each of their
+    The ways of each role are noded (see `node_ways`) unless their rings hold each of their
     edges once and no vertex of a role lies inside an edge of that role, when noding would
     change nothing.
     """
-    outer_ways, inner_ways = _relation_ways(relation)
-    outers = _assemble_rings(outer_ways, log=False)
-    inners = _assemble_rings(inner_ways, log=False)
+    outer_ways, inner_ways = relation_ways(relation)
+    outers = assemble_rings(outer_ways, log=False)
+    inners = assemble_rings(inner_ways, log=False)
     if all(
         sum(len(ring) - 1 for ring in rings) == sum(len(way) - 1 for way in ways)
         for rings, ways in ((outers, outer_ways), (inners, inner_ways))
     ):
         if not outers:
             return None
-        fill = _EvenOdd(outers, inners, relation["id"], noded=False)
+        fill = EvenOdd(outers, inners, relation["id"], noded=False)
         if not fill.renode:
             return fill
     n = len(outer_ways)
-    noded, apart = _node([*outer_ways, *inner_ways], n)
-    outers = _assemble_rings(noded[:n], relation["id"], "outer")
+    noded, apart = node_ways([*outer_ways, *inner_ways], n)
+    outers = assemble_rings(noded[:n], relation["id"], "outer")
     if not outers:
-        cancels = not _odd_edges(noded[:n]) and any(len(set(way)) > 1 for way in outer_ways)
-        return _EvenOdd([], [], relation["id"]) if cancels else None
-    inners = _assemble_rings(noded[n:], relation["id"], "inner")
-    return _EvenOdd(outers, inners, relation["id"], apart=apart)
+        cancels = not odd_edges(noded[:n]) and any(len(set(way)) > 1 for way in outer_ways)
+        return EvenOdd([], [], relation["id"]) if cancels else None
+    inners = assemble_rings(noded[n:], relation["id"], "inner")
+    return EvenOdd(outers, inners, relation["id"], apart=apart)
 
 
-def _relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
+def relation_to_feature(relation: dict[str, Any]) -> dict[str, Any] | None:
     tags = relation.get("tags") or {}
-    if (fill := _relation_fill(relation)) is None:
+    if (fill := relation_fill(relation)) is None:
         return None
     polygons = fill.polygons()
-    if polygons and any(box[1] > _HALF_TURN for box in fill.boxes):
-        polygons = _cut_polygons([ring for polygon in polygons for ring in polygon], relation["id"])
-    geometry = _polygon_geometry(polygons)
+    if polygons and any(box[1] > HALF_TURN for box in fill.boxes):
+        polygons = cut_polygons([ring for polygon in polygons for ring in polygon], relation["id"])
+    geometry = polygon_geometry(polygons)
     return None if geometry is None else _make_feature("relation", relation["id"], geometry, tags)
 
 
@@ -326,11 +324,11 @@ def _element_to_feature(
     """Dispatch a single OSM element to its type-specific converter."""
     el_type = element.get("type")
     if el_type == "node":
-        return _node_to_feature(element)
+        return node_to_feature(element)
     if el_type == "way":
-        return _way_to_feature(element, node_ids=node_ids)
+        return way_to_feature(element, node_ids=node_ids)
     if el_type == "relation":
-        return _relation_to_feature(element)
+        return relation_to_feature(element)
     return None
 
 
@@ -366,7 +364,7 @@ class FeatureMerger:
                 continue
             feature = _element_to_feature(el, node_ids=self._node_ids)
             if feature is not None or (
-                incomplete == 0 and el["type"] == "relation" and _relation_fill(el) is not None
+                incomplete == 0 and el["type"] == "relation" and relation_fill(el) is not None
             ):
                 self._best[key] = (incomplete, feature)
             else:
