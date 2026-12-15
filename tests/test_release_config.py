@@ -32,3 +32,15 @@ def test_every_release_in_the_changelog_has_notes():
     versions = re.findall(r"^## (v\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)$", text, flags=re.MULTILINE)
     assert "v0.2.0" in versions
     assert all(_script("release_notes")["release_notes"](text, v).strip() for v in versions)
+
+
+def test_release_notes_put_each_paragraph_and_item_on_one_line():
+    notes = _script("release_notes")["release_notes"]
+    changelog = _OLD.replace(
+        "## v0.1.0",
+        "## v0.2.0 (2026-12-11)\n\nA summary that\nwraps.\n\n### Bug Fixes\n\n"
+        "- An entry that\n  wraps ([#1](u)).\n- Another.\n\n## v0.1.0",
+    )
+    assert notes(changelog, "v0.2.0") == (
+        "A summary that wraps.\n\n### Bug Fixes\n\n- An entry that wraps ([#1](u)).\n- Another.\n"
+    )
