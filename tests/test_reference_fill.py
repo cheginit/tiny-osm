@@ -1,18 +1,21 @@
 """Multipolygon assembly checked against an answer drawn before its members.
 
-Each case draws a valid region R with shapely on the 1e-7 degree grid, cuts its rings
-into the outer and inner member ways of a relation, and then changes the members only
+Each case draws a valid region R with shapely on the 1e-7 degree grid and cuts its rings
+into the outer and inner member ways of a relation.  Some rings take another encoding
+with the same fill under D-03: a hole as an outer ring, an island in a hole as an inner
+ring, or a shell as two outer rings that share a chord.  The members then change only
 in ways D-03 says leave the fill alone: rings split at random vertices, including
 vertices added inside straight edges; ways reversed, joined end to start, and shuffled;
 paths given twice in one role, as two ways or as one way out and back; and spurs and
 stray paths on no cycle.  About a quarter of the cases move R across the antimeridian,
-where the answer is R cut at 180 degrees.  The output must be valid and cover R
-exactly.  The module takes nothing from ``tiny_osm`` but the converter, so a stitching
-defect cannot reach the answer.
+where the answer is R cut at 180 degrees.  The raw GeoJSON must be closed, wound, on
+the grid, and within [-180, 180], and the output must be valid and cover R exactly
+with one polygon per part of R.  The module takes nothing from ``tiny_osm`` but the
+converter, so a stitching defect cannot reach the answer.
 
-``TINY_OSM_REFERENCE_CASES`` sets the number of cases, 400 by default.  Raise it for a
-long local campaign: ``TINY_OSM_REFERENCE_CASES=100000 pixi r -e test315 pytest
-tests/test_reference_fill.py``.
+``TINY_OSM_REFERENCE_CASES`` sets the number of cases, 400 by default, dealt out to
+seeds of 50.  Raise it for a long local campaign:
+``TINY_OSM_REFERENCE_CASES=100000 pixi r -e test315 pytest tests/test_reference_fill.py``.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ import math
 import os
 import random
 from itertools import pairwise
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import shapely
@@ -29,7 +32,11 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 
 from tiny_osm._geojson import elements_to_features
 
-_CASES = int(os.environ.get("TINY_OSM_REFERENCE_CASES", "400"))
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+_DEFAULT_CASES = 400
+_CASES = int(os.environ.get("TINY_OSM_REFERENCE_CASES", str(_DEFAULT_CASES)))
 _CHUNK = 50
 _HALF_TURN = 180 * 10**7  # 180 degrees in grid units
 
@@ -117,6 +124,53 @@ def _rings(region: Polygon | MultiPolygon) -> _Members:
         members.append(("outer", _ints(polygon.exterior.coords)))
         members += [("inner", _ints(ring.coords)) for ring in polygon.interiors]
     return members
+
+
+def _halves(rng: random.Random, shell: list[_Point]) -> list[list[_Point]] | None:
+    """*shell* cut along a chord between two of its vertices into two rings, or None.
+
+    The two rings hold the chord once each, so it cancels.
+    """
+    n = len(shell) - 1
+    for _ in range(5):
+        i, j = sorted(rng.sample(range(n), 2))
+        if j - i < 2 or (i == 0 and j == n - 1):
+            continue
+        chord = LineString([shell[i], shell[j]])
+        meet = chord.intersection(LineString(shell))
+        if Polygon(shell).contains(chord) and meet.equals(chord.boundary):
+            return [[*shell[i : j + 1], shell[i]], [*shell[j:-1], *shell[: i + 1], shell[j]]]
+    return None
+
+
+def _encoded(rng: random.Random, region: Polygon | MultiPolygon) -> tuple[_Members, set[str]]:
+    """The rings of *region* as members, some in another encoding with the same fill.
+
+    A hole can be an outer ring, since nested outer rings fill by even-odd; an island in a
+    hole can be an inner ring, since its corners lie in the outer cover; and a shell can
+    be two outer rings that share a chord, which cancels.
+    """
+    polygons = list(getattr(region, "geoms", [region]))
+    holes = [Polygon(h) for polygon in polygons for h in polygon.interiors]
+    members: _Members = []
+    used: set[str] = set()
+    for polygon in polygons:
+        shell = _ints(polygon.exterior.coords)
+        if rng.random() < 0.3 and any(h.contains(polygon) for h in holes):
+            members.append(("inner", shell))
+            used.add("island as an inner ring")
+        elif rng.random() < 0.3 and (halves := _halves(rng, shell)) is not None:
+            members += [("outer", half) for half in halves]
+            used.add("shell split in two")
+        else:
+            members.append(("outer", shell))
+        for ring in polygon.interiors:
+            if rng.random() < 0.3:
+                members.append(("outer", _ints(ring.coords)))
+                used.add("hole as an outer ring")
+            else:
+                members.append(("inner", _ints(ring.coords)))
+    return members, used
 
 
 def _features(region: Polygon | MultiPolygon) -> set[str]:
@@ -322,35 +376,69 @@ def _relation(members: _Members, shift: _Point, *, wrap: bool) -> dict[str, Any]
     }
 
 
-def _convert(relation: dict[str, Any]) -> list[list[list[_Point]]]:
-    """The polygons the converter makes of *relation*, in grid units."""
+def _geometry(relation: dict[str, Any]) -> dict[str, Any]:
     features = elements_to_features([{"elements": [relation]}])["features"]
     assert len(features) == 1, "the relation converts to no feature"
-    geometry = features[0]["geometry"]
-    polygons = geometry["coordinates"]
-    if geometry["type"] == "Polygon":
-        polygons = [polygons]
-    else:
-        assert geometry["type"] == "MultiPolygon", geometry["type"]
-    return [
-        [[(round(x * 1e7), round(y * 1e7)) for x, y in ring] for ring in polygon]
-        for polygon in polygons
-    ]
+    return features[0]["geometry"]
+
+
+def _area2(ring: list[_Point]) -> int:
+    return sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in pairwise(ring))
+
+
+def _grid_polygons(geometry: dict[str, Any], parts: int) -> list[list[list[_Point]]]:
+    """The polygons of a GeoJSON *geometry* of *parts* polygons, in grid units.
+
+    The raw output must be RFC 7946 on the 1e-7 degree grid: rings closed, every
+    coordinate in [-180, 180] and a grid point, no edge across the antimeridian, shells
+    counterclockwise and holes clockwise.
+    """
+    assert geometry["type"] == ("Polygon" if parts == 1 else "MultiPolygon"), geometry["type"]
+    polygons = [geometry["coordinates"]] if parts == 1 else geometry["coordinates"]
+    assert len(polygons) == parts, f"{len(polygons)} polygons for {parts} parts"
+    grid: list[list[list[_Point]]] = []
+    for polygon in polygons:
+        rings: list[list[_Point]] = []
+        for ring in polygon:
+            assert len(ring) > 3, ring
+            assert ring[0] == ring[-1], f"an open ring: {ring}"
+            for x, y in ring:
+                assert -180 <= x <= 180, f"longitude {x} out of range"
+                assert x == round(x * 1e7) / 1e7, f"{x}, {y} off the grid"
+                assert y == round(y * 1e7) / 1e7, f"{x}, {y} off the grid"
+            assert all(abs(x1 - x0) <= 180 for (x0, _), (x1, _) in pairwise(ring)), (
+                f"an edge crosses the antimeridian: {ring}"
+            )
+            rings.append([(round(x * 1e7), round(y * 1e7)) for x, y in ring])
+        assert _area2(rings[0]) > 0, f"a shell runs clockwise: {rings[0]}"
+        assert all(_area2(r) < 0 for r in rings[1:]), f"a hole runs counterclockwise: {rings}"
+        grid.append(rings)
+    return grid
+
+
+def _parts(region: Polygon | MultiPolygon, cut: int | None) -> int:
+    """The number of polygons in *region*, cut at x = *cut* when it is given."""
+    if cut is None:
+        return len(getattr(region, "geoms", [region]))
+    x0, y0, x1, y1 = region.bounds
+    sides = [box(x0 - 1, y0 - 1, cut, y1 + 1), box(cut, y0 - 1, x1 + 1, y1 + 1)]
+    return sum(
+        g.geom_type == "Polygon" and g.area > 0
+        for side in sides
+        for g in shapely.get_parts(region.intersection(side))
+    )
 
 
 def _check(region: Polygon | MultiPolygon, members: _Members, shift: _Point, *, wrap: bool):
     """Assert that *members*, moved by *shift*, convert to *region* moved by *shift*.
 
-    With *wrap*, *region* straddles 180 degrees, and each output part must lie on one
-    side of it.
+    With *wrap*, *region* straddles 180 degrees, and the output must be *region* cut
+    there into parts on either side.
     """
-    polygons = _convert(_relation(members, shift, wrap=wrap))
+    geometry = _geometry(_relation(members, shift, wrap=wrap))
+    polygons = _grid_polygons(geometry, _parts(region, _HALF_TURN - shift[0] if wrap else None))
     got = MultiPolygon([(p[0], p[1:]) for p in polygons])
     assert got.is_valid, shapely.is_valid_reason(got)
-    if wrap:
-        for polygon in polygons:
-            xs = {x for ring in polygon for x, _ in ring}
-            assert min(xs) >= 0 or max(xs) <= 0, "a part spans the antimeridian"
 
     def unwrapped(ring: list[_Point]) -> list[tuple[int, int]]:
         return [
@@ -373,10 +461,16 @@ def _on_grid(region: Polygon | MultiPolygon, c: int) -> bool:
     )
 
 
-def _case(rng: random.Random) -> tuple[Polygon | MultiPolygon, _Members, _Point, bool]:
-    """A region, its members, a shift into degrees, and whether it straddles 180 degrees."""
+_Case = tuple[Polygon | MultiPolygon, _Members, _Point, bool, set[str]]
+
+
+def _case(rng: random.Random) -> _Case:
+    """A region, its members, a shift into degrees, whether it straddles 180 degrees, and
+    the encodings its members use.
+    """
     region = _region(rng)
-    members = _members(rng, _rings(region))
+    rings, used = _encoded(rng, region)
+    members = _members(rng, rings)
     # The output is on the grid, so the region crosses the cut meridian at grid points.
     cuts = [
         c
@@ -388,14 +482,19 @@ def _case(rng: random.Random) -> tuple[Polygon | MultiPolygon, _Members, _Point,
         shift = (_HALF_TURN - rng.choice(cuts), rng.randint(-80, 80) * 10**7)
     else:
         shift = (rng.randint(-170, 170) * 10**7, rng.randint(-80, 80) * 10**7)
-    return region, members, shift, wrap
+    return region, members, shift, wrap, used
 
 
-@pytest.mark.parametrize("seed", range(max(1, _CASES // _CHUNK)))
-def test_random_regions_convert_to_themselves(seed):
+def _cases(seed: int, total: int) -> Iterator[_Case]:
+    """The cases of *seed*, a run of *total* cases dealt out in seeds of `_CHUNK`."""
     rng = random.Random(seed)
-    for case in range(_CHUNK):
-        region, members, shift, wrap = _case(rng)
+    for _ in range(min(_CHUNK, total - seed * _CHUNK)):
+        yield _case(rng)
+
+
+@pytest.mark.parametrize("seed", range(-(-_CASES // _CHUNK)))
+def test_random_regions_convert_to_themselves(seed):
+    for case, (region, members, shift, wrap, _) in enumerate(_cases(seed, _CASES)):
         try:
             _check(region, members, shift, wrap=wrap)
         except AssertionError as e:
@@ -403,11 +502,11 @@ def test_random_regions_convert_to_themselves(seed):
             raise
 
 
-def test_campaign_draws_every_shape():
-    rng = random.Random(0)
+def test_default_run_draws_every_shape_and_encoding():
     found: set[str] = set()
-    for _ in range(_CHUNK * 4):
-        found |= _features(_case(rng)[0])
+    for seed in range(_DEFAULT_CASES // _CHUNK):
+        for region, *_, wrap, used in _cases(seed, _DEFAULT_CASES):
+            found |= _features(region) | used | ({"antimeridian"} if wrap else set())
     assert found == {
         "several shells",
         "hole",
@@ -416,12 +515,32 @@ def test_campaign_draws_every_shape():
         "island in a hole",
         "hole in an island",
         "shells touching",
+        "antimeridian",
+        "hole as an outer ring",
+        "island as an inner ring",
+        "shell split in two",
     }
 
 
-@pytest.mark.xfail(
-    strict=True, reason="D-03: an area cut at 180 degrees rounds an off-grid crossing to the grid"
-)
-def test_cut_at_an_off_grid_crossing_matches_the_region():
+def test_cut_rounds_an_off_grid_crossing_half_up():
+    # In grid units the triangle (0, 0), (2, 0), (0, 1) meets the 180th meridian at x = 1.
+    # Edge (0, 0)-(2, 0) crosses it at y = 0, and edge (2, 0)-(0, 1) at y = 0.5, which
+    # D-03 rounds half up to 1.  Clipping then gives the square (0, 0), (1, 0), (1, 1),
+    # (0, 1) west and the triangle (1, 0), (2, 0), (1, 1) east, which wraps to x = -180
+    # and -179.9999999.  Each ring runs counterclockwise from its lowest vertex (D-03).
     region = Polygon([(0, 0), (2, 0), (0, 1)])
-    _check(region, _rings(region), (_HALF_TURN - 1, 0), wrap=True)
+    geometry = _geometry(_relation(_rings(region), (_HALF_TURN - 1, 0), wrap=True))
+    assert geometry["type"] == "MultiPolygon"
+    # The order of the two parts is not documented.
+    assert sorted(geometry["coordinates"]) == [
+        [[[-180.0, 0.0], [-179.9999999, 0.0], [-180.0, 1e-7], [-180.0, 0.0]]],
+        [
+            [
+                [179.9999999, 0.0],
+                [180.0, 0.0],
+                [180.0, 1e-7],
+                [179.9999999, 1e-7],
+                [179.9999999, 0.0],
+            ]
+        ],
+    ]
