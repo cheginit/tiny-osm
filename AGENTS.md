@@ -75,7 +75,8 @@ Apple Silicon, and on 64-bit Windows.
 | Coverage report / HTML     | `pixi r -e test315 report` / `html`         |
 | Run Python                 | `pixi r -e dev python ...`                  |
 | Spell check (writes fixes) | `pixi r spell`                              |
-| Changelog, head a release  | `pixi r -e dev changelog-update v<version>` |
+| Changelog, preview         | `pixi r -e dev changelog`                   |
+| Changelog, build a release | `pixi r -e dev changelog-update v<version>` |
 | Docs, strict build         | `pixi r docs`                               |
 | Docs, live preview         | `pixi r docs-serve`                         |
 | Notebooks, sync and run    | `pixi r nb-run`                             |
@@ -167,14 +168,18 @@ recorded.
     `<type>/<short-description>` (`fix/overpass-mirrors`).
 - PRs fill in `.github/pull_request_template.md`. A PR names the issue it finishes with
     `Closes #N` in its description.
-- `CHANGELOG.md` is written by hand. A PR that changes what users see adds an entry
-    under `## Unreleased`, in the kind it belongs to: New Features, Breaking Changes,
-    Deprecations, Bug Fixes, Performance, Documentation, or Internal Changes. An entry
-    says what changed in the user's terms and ends with a link to its PR. The release PR
-    adds a short summary paragraph under the heading and runs
-    `pixi r -e dev changelog-update v<version>`, which heads the section as that
-    version, dated today, and opens a new Unreleased section. The release workflow
-    publishes that section as the GitHub release notes (`scripts/release_notes.py`).
+- towncrier builds `CHANGELOG.md` from news fragments. A PR that changes what users see
+    adds `changes/<PR number>.<kind>.md` with one entry: what changed, in the user's
+    terms, ending with a period. The kinds are `feature`, `breaking`, `deprecation`,
+    `bugfix`, `performance`, `doc`, and `internal`. towncrier adds the PR link from the
+    file name, and the same text in fragments of several PRs becomes one entry with all
+    their links. An entry with no PR is `+<name>.<kind>.md`. A PR that changes nothing
+    users see carries the `no changelog` label; the Changelog workflow fails a PR with
+    neither. `pixi r -e dev changelog` previews the next section. The release PR adds
+    the release summary as `+release.summary.md` and runs
+    `pixi r -e dev changelog-update v<version>`, which writes the section dated today
+    and deletes the fragments. The release workflow publishes that section as the GitHub
+    release notes (`scripts/release_notes.py`).
 - `pixi r release v<version> [notes-file]` tags a commit already on `origin/main` and
     pushes that tag, which publishes to PyPI. Run it only when a maintainer asks.
 

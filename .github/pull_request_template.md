@@ -22,7 +22,8 @@ undo it: a revert of this PR, or, after a release, a fix release. -->
 
 ## Changelog
 
-- [ ] `CHANGELOG.md` has an entry under Unreleased, or users see no change
+- [ ] A fragment in `changes/` describes the change for users, or the PR carries the
+    `no changelog` label
 
 ## Design record
 
