@@ -130,9 +130,10 @@ other points of interest are mapped.
 
 ### Overpass servers
 
-`fetch` tries overpass-api.de, then overpass.private.coffee. Pick other interpreter URLs
-with the `servers` argument or the `TINY_OSM_SERVERS` environment variable
-(comma-separated); the argument wins over the variable.
+`fetch` tries overpass-api.de, then VK Maps (maps.mail.ru). A query with `date` timed
+out on VK Maps when tried (2026-12-14), so a dated query that reaches it fails over.
+Pick other interpreter URLs with the `servers` argument or the `TINY_OSM_SERVERS`
+environment variable (comma-separated); the argument wins over the variable.
 
 ```python
 fc = tiny_osm.fetch(

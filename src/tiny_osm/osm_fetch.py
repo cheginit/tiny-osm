@@ -77,8 +77,8 @@ def fetch(
     servers : sequence of str, optional
         Overpass interpreter URLs to try, in order.  Defaults to the
         comma-separated URLs in the ``TINY_OSM_SERVERS`` environment variable
-        when it is set, otherwise to overpass-api.de and
-        overpass.private.coffee.
+        when it is set, otherwise to overpass-api.de and VK Maps
+        (maps.mail.ru).
     include_nodes : bool, optional
         Also fetch tagged nodes that match the filter, as ``Point`` features.
         Defaults to ``False``: ways and relations only, so the presets return no

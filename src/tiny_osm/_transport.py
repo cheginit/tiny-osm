@@ -28,7 +28,7 @@ from tiny_osm.exceptions import ValidationError
 _SERVERS_ENV = "TINY_OSM_SERVERS"  # comma-separated interpreter URLs
 _OVERPASS_MIRRORS = [
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",  # no rate limits
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",  # VK Maps; a date= query timed out there
 ]
 _OVERPASS_TRANSFER_BUFFER = 30  # seconds to receive the response body
 _CLIENT_TIMEOUT = OVERPASS_SERVER_TIMEOUT + _OVERPASS_TRANSFER_BUFFER
