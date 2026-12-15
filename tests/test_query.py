@@ -82,11 +82,18 @@ class TestSubdivideBbox:
         grid = {(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(nx) for j in range(ny)}
         assert set(tiles) == grid
 
-    @pytest.mark.parametrize(("share", "count"), [(1.0004, 2), (2.5, 3), (4.0004, 5), (9.5, 10)])
+    @pytest.mark.parametrize(
+        ("share", "count"), [(1.0004, 2), (2.5, 3), (3, 3), (4.0004, 5), (9.5, 10), (16, 16)]
+    )
     def test_box_splits_into_the_fewest_tiles(self, share, count):
         """A box *share* times the cap needs ceil(share) tiles, and gets no more."""
         side = math.sqrt(share * _MAX_QUERY_AREA_M2) / 111_320.0
         assert len(subdivide_bbox(0.0, 0.0, side, side)) == count
+
+    def test_tiles_are_the_squarest_of_the_fewest(self):
+        """450 tiles of a 10 by 10 degree box come as 18 by 25, not one row of slivers."""
+        tiles = subdivide_bbox(-100.0, 25.0, -90.0, 35.0)
+        assert (len({t[0] for t in tiles}), len({t[1] for t in tiles})) == (18, 25)
 
     @pytest.mark.parametrize("bbox", [(0.0, 0.0, 2.0, 60.0), (10.0, -70.0, 12.0, 5.0)])
     def test_every_tile_within_the_area_cap(self, bbox):

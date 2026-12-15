@@ -57,11 +57,11 @@ def subdivide_bbox(
     area = width * height
     if area <= _MAX_QUERY_AREA_M2:
         return [(left, bottom, right, top)]
+    # A box an exact multiple of the cap can compute a hair over it; such a tile counts.
+    share = area / _MAX_QUERY_AREA_M2 * (1 - 1e-9)
     best: tuple[int, float, int, int] | None = None
-    for nx in range(1, math.ceil(area / _MAX_QUERY_AREA_M2) + 1):
-        ny = math.ceil(area / _MAX_QUERY_AREA_M2 / nx)
-        while area / (nx * ny) > _MAX_QUERY_AREA_M2:  # float rounding at the bound
-            ny += 1
+    for nx in range(1, math.ceil(share) + 1):
+        ny = math.ceil(share / nx)
         tile_w, tile_h = width / nx, height / ny
         option = (nx * ny, max(tile_w / tile_h, tile_h / tile_w), nx, ny)
         best = option if best is None else min(best, option)
