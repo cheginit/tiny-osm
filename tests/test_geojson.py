@@ -10,20 +10,18 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tiny_osm._fill import _enclosing, _EvenOdd
 from tiny_osm._geojson import (
-    _area2,
-    _assemble_rings,
-    _Chains,
-    _enclosing,
-    _EvenOdd,
     _is_area,
-    _is_closed,
     _node_to_feature,
     _relation_to_feature,
     _signed_area,
     _way_to_feature,
     elements_to_features,
 )
+from tiny_osm._grid import _area2, _is_closed
+from tiny_osm._index import _Chains
+from tiny_osm._stitch import _assemble_rings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1398,11 +1396,11 @@ def test_blocks_match_a_sorted_list_through_splits_and_merges(monkeypatch):
     from bisect import bisect_left
     from functools import partial
 
-    from tiny_osm import _geojson
+    from tiny_osm import _index
 
-    monkeypatch.setattr(_geojson, "_LOAD", 4)
+    monkeypatch.setattr(_index, "_LOAD", 4)
     rng = random.Random(7)
-    blocks: _geojson._Blocks[int] = _geojson._Blocks()
+    blocks: _index._Blocks[int] = _index._Blocks()
     plain: list[int] = []
     splits = merges = 0
     for step in range(6000):
@@ -1432,9 +1430,9 @@ def test_blocks_match_a_sorted_list_through_splits_and_merges(monkeypatch):
 @pytest.mark.xdist_group("timing")
 def test_sweep_line_under_long_parallel_strips_shifts_linearly(monkeypatch):
     """8,192 parallel strips whose 16,384 sloped edges all stay on the sweep line together."""
-    from tiny_osm import _geojson
+    from tiny_osm import _index
 
-    bisect_left = _geojson.bisect_left
+    bisect_left = _index.bisect_left
 
     def run(n: int) -> float:
         shifted = 0
@@ -1446,7 +1444,7 @@ def test_sweep_line_under_long_parallel_strips_shifts_linearly(monkeypatch):
             shifted += len(items) - i
             return i
 
-        monkeypatch.setattr(_geojson, "bisect_left", counted)
+        monkeypatch.setattr(_index, "bisect_left", counted)
         s = 1e-5
         shells = [
             [
@@ -1467,9 +1465,9 @@ def test_sweep_line_under_long_parallel_strips_shifts_linearly(monkeypatch):
 
 def test_inner_rings_by_shells_sharing_a_vertex_place_with_no_containment_test(monkeypatch):
     """800 triangles that share a vertex hold their 800 holes with no ring containment test."""
-    from tiny_osm import _geojson
+    from tiny_osm import _fill, _index
 
-    contains = _geojson._Chains.contains
+    contains = _index._Chains.contains
     calls = 0
 
     def counted(self: _Chains, point: tuple[int, int], scale: int = 1) -> bool:
@@ -1477,11 +1475,11 @@ def test_inner_rings_by_shells_sharing_a_vertex_place_with_no_containment_test(m
         calls += 1
         return contains(self, point, scale)
 
-    monkeypatch.setattr(_geojson._Chains, "contains", counted)
+    monkeypatch.setattr(_index._Chains, "contains", counted)
     n = 800
     shells = [[(0, 0), (10, 20 * i), (10, 20 * i + 10), (0, 0)] for i in range(n)]
     holes = [[(5, 10 * i + 1), (6, 12 * i + 1), (6, 12 * i + 3), (5, 10 * i + 1)] for i in range(n)]
-    fill = _geojson._EvenOdd(shells, holes, 1)
+    fill = _fill._EvenOdd(shells, holes, 1)
     assert fill.swept
     assert all(fill.kept)
     polygons = fill.polygons()
@@ -1493,9 +1491,9 @@ def test_inner_rings_by_shells_sharing_a_vertex_place_with_no_containment_test(m
 @pytest.mark.xdist_group("timing")
 def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
     """8,000 shells in a strip, each sharing an edge with the next, pass the fill constant state."""
-    from tiny_osm import _geojson
+    from tiny_osm import _fill
 
-    faces = _geojson._faces
+    faces = _fill._faces
 
     def run(n: int) -> float:
         sizes: list[int] = []
@@ -1506,7 +1504,7 @@ def test_fill_state_of_linked_shells_grows_linearly(monkeypatch):
                 sizes.append(sys.getsizeof(state) + sum(map(sys.getsizeof, parts)))
             return faces(paths, outside)
 
-        monkeypatch.setattr(_geojson, "_faces", recorded)
+        monkeypatch.setattr(_fill, "_faces", recorded)
         s = 1e-4
         shells = [
             [(i * s, 0.0), ((i + 1) * s, 0.0), ((i + 1) * s, 1.0), (i * s, 1.0)] for i in range(n)
@@ -1522,9 +1520,9 @@ def test_point_location_memory_tracks_the_edges_on_the_sweep_line(monkeypatch):
     """A comb of 2,000 edges inside 80 nested rings keeps states only for edges on the line."""
     import tracemalloc
 
-    from tiny_osm import _geojson
+    from tiny_osm import _fill, _index
 
-    touching, locate = _geojson._touching_boxes, _geojson._EvenOdd._locate
+    touching, locate = _index._touching_boxes, _fill._EvenOdd._locate
     peaks: list[int] = []
 
     def measured(self: _EvenOdd, members: list[int], points: list) -> dict:
@@ -1535,9 +1533,9 @@ def test_point_location_memory_tracks_the_edges_on_the_sweep_line(monkeypatch):
         return states
 
     monkeypatch.setattr(
-        _geojson, "_touching_boxes", lambda b, *, bounded=False: None if bounded else touching(b)
+        _fill, "_touching_boxes", lambda b, *, bounded=False: None if bounded else touching(b)
     )
-    monkeypatch.setattr(_geojson._EvenOdd, "_locate", measured)
+    monkeypatch.setattr(_fill._EvenOdd, "_locate", measured)
 
     def peak(depth: int, n: int = 2000) -> int:
         rings = [
@@ -1561,19 +1559,19 @@ def test_point_location_memory_tracks_the_edges_on_the_sweep_line(monkeypatch):
 @pytest.mark.xdist_group("timing")
 def test_snap_rounding_stores_each_pixel_once_per_edge(monkeypatch):
     """Copies of two triangles that cross off the grid keep linear storage, not cubic."""
-    from tiny_osm import _geojson
+    from tiny_osm import _fill
 
-    noded = _geojson._noded
+    noded = _fill._noded
 
     def run(n: int) -> float:
         sizes: dict[int, int] = {}
 
-        def recorded(ring: list, r: int, contacts: _geojson._Contacts, kept: list) -> list:
+        def recorded(ring: list, r: int, contacts: _fill._Contacts, kept: list) -> list:
             records = [*contacts.splits.values(), *contacts.hot.values()]
             sizes[id(contacts)] = sum(map(len, records))
             return noded(ring, r, contacts, kept)
 
-        monkeypatch.setattr(_geojson, "_noded", recorded)
+        monkeypatch.setattr(_fill, "_noded", recorded)
         triangles = [[(0, 0), (10, 0), (0, 10)], [(1, -1), (4, 3), (1, 3)]] * (2 * n + 1)
         polygons, _ = _timed([[(x / 1e7, y / 1e7) for x, y in [*t, t[0]]] for t in triangles], [])
         assert polygons
