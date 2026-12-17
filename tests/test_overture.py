@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -105,6 +107,36 @@ def _segments(highway: str) -> pa.Table:
                 "service",
                 shapely.LineString([(-88.175, 41.762), (-88.168, 41.755)]),
             ),
+            # These run along the box's west and south edges.
+            (
+                "s7",
+                _osm("w108@1"),
+                "road",
+                "service",
+                shapely.LineString([(-88.17, 41.77), (-88.17, 41.78)]),
+            ),
+            (
+                "s8",
+                _osm("w109@1"),
+                "road",
+                "service",
+                shapely.LineString([(-88.16, 41.76), (-88.15, 41.76)]),
+            ),
+            # It runs along the box's north edge.
+            (
+                "s5",
+                _osm("w106@1"),
+                "road",
+                "residential",
+                shapely.LineString([(-88.16, 41.79), (-88.15, 41.79)]),
+            ),
+            (
+                "s6",
+                [*_osm("w107@1"), {"property": "", "dataset": "Other", "record_id": "x1"}],
+                "road",
+                "secondary",
+                shapely.LineString([(-88.165, 41.765), (-88.16, 41.765)]),
+            ),
         ]
     )
     return pa.Table.from_pylist(
@@ -127,7 +159,35 @@ def _water() -> pa.Table:
             _square(-88.155, 41.77),
         ),
         ("plain", _osm("r203@4"), {"natural": "water"}, _square(-88.15, 41.77)),
-        ("basin", _osm("w204@1"), {"landuse": "basin"}, _square(-88.145, 41.77)),
+        (
+            "basin",
+            [{"property": "", "dataset": "Other", "record_id": "w204@1"}],
+            {"landuse": "basin", "osm_type": "bogus", "osm_id": "1"},
+            _square(-88.145, 41.77),
+        ),
+        (
+            # A clockwise shell with a counterclockwise hole, beside a clockwise square.
+            "holed",
+            _osm("r210@1"),
+            {"natural": "water", "water": "lake"},
+            shapely.MultiPolygon(
+                [
+                    shapely.Polygon(
+                        _square(-88.165, 41.78, clockwise=True).exterior.coords,
+                        [
+                            [
+                                (-88.1645, 41.7805),
+                                (-88.1635, 41.7805),
+                                (-88.1635, 41.7815),
+                                (-88.1645, 41.7815),
+                            ]
+                        ],
+                    ),
+                    _square(-88.165, 41.785, clockwise=True),
+                ]
+            ),
+        ),
+        ("edge_spring", _osm("n211@1"), {"natural": "water"}, shapely.Point(-88.14, 41.78)),
         ("detention", _osm("w205@1"), {"basin": "detention"}, _square(-88.16, 41.775)),
         ("pool", _osm("w206@1"), {"leisure": "swimming_pool"}, _square(-88.155, 41.775)),
         (
@@ -213,8 +273,8 @@ def _by_id(fc: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def test_highway_reads_road_segments(stac: dict[str, Any]) -> None:
     features = _by_id(_fetch(OSMFilters.HIGHWAY))
 
-    # s3 is rail, s4 does not touch the box.
-    assert set(features) == {"s1", "s2"}
+    # s3 is rail, s4 does not touch the box, and s5, s7, and s8 lie on its edges.
+    assert set(features) == {"s1", "s2", "s5", "s6", "s7", "s8"}
     assert features["s1"]["properties"] == {
         "highway": "residential",
         "osm_type": "way",
@@ -223,6 +283,8 @@ def test_highway_reads_road_segments(stac: dict[str, Any]) -> None:
     }
     # A segment Overture joined from two ways names no single OSM element.
     assert features["s2"]["properties"] == {"highway": "footway", "overture_id": "s2"}
+    # Nor does one whose other part came from another dataset.
+    assert features["s6"]["properties"] == {"highway": "secondary", "overture_id": "s6"}
     assert features["s1"]["geometry"]["type"] == "LineString"
     assert features["s1"]["geometry"]["coordinates"] == ((-88.16, 41.77), (-88.15, 41.78))
 
@@ -230,7 +292,7 @@ def test_highway_reads_road_segments(stac: dict[str, Any]) -> None:
 def test_water_body_applies_the_preset_tag_rules(stac: dict[str, Any]) -> None:
     features = _by_id(_fetch(OSMFilters.WATER_BODY))
 
-    assert set(features) == {"pond", "plain", "basin", "detention"}
+    assert set(features) == {"pond", "plain", "basin", "detention", "holed"}
     assert features["pond"]["properties"] == {
         "natural": "water",
         "water": "pond",
@@ -239,9 +301,15 @@ def test_water_body_applies_the_preset_tag_rules(stac: dict[str, Any]) -> None:
         "overture_id": "pond",
     }
     assert features["plain"]["properties"]["osm_type"] == "relation"
-    # The pond's shell was stored clockwise; RFC 7946 winds it counterclockwise.
-    shell = shapely.LinearRing(features["pond"]["geometry"]["coordinates"][0])
-    assert shell.is_ccw
+    # OSM tags named like tiny-osm's own properties are dropped.
+    assert features["basin"]["properties"] == {"landuse": "basin", "overture_id": "basin"}
+    # Shells stored clockwise and holes counterclockwise come back as RFC 7946 winds them.
+    assert shapely.LinearRing(features["pond"]["geometry"]["coordinates"][0]).is_ccw
+    parts = features["holed"]["geometry"]["coordinates"]
+    assert [[shapely.LinearRing(r).is_ccw for r in part] for part in parts] == [
+        [True, False],
+        [True],
+    ]
 
 
 def test_water_body_in_any_order_is_the_preset(stac: dict[str, Any]) -> None:
@@ -253,6 +321,8 @@ def test_include_nodes_keeps_points(stac: dict[str, Any]) -> None:
 
     assert features["spring"]["geometry"] == {"type": "Point", "coordinates": (-88.15, 41.78)}
     assert features["spring"]["properties"]["osm_type"] == "node"
+    # A point on the box's east edge counts as inside, as in Overpass.
+    assert "edge_spring" in features
 
 
 def test_waterway_reads_water_with_a_waterway_tag(stac: dict[str, Any]) -> None:
@@ -278,8 +348,11 @@ def test_pinned_release_skips_the_catalog(stac: dict[str, Any]) -> None:
     assert features["s1"]["properties"]["highway"] == "tertiary"
 
 
-def test_catalog_failure_takes_the_newest_release_in_the_bucket(stac: dict[str, Any]) -> None:
-    stac["answers"]["/catalog.json"] = 429
+@pytest.mark.parametrize("catalog", [429, b'{"latest": null}', b"{}", b"not json"])
+def test_catalog_failure_takes_the_newest_release_in_the_bucket(
+    stac: dict[str, Any], catalog: int | bytes
+) -> None:
+    stac["answers"]["/catalog.json"] = catalog
     expected = _fetch(OSMFilters.HIGHWAY, release=LATEST)
 
     with patch("tiny_osm._overture.logger") as log:
@@ -289,14 +362,63 @@ def test_catalog_failure_takes_the_newest_release_in_the_bucket(stac: dict[str, 
     log.info.assert_called_once_with(f"reading Overture Maps release {LATEST}")
 
 
-def test_index_failure_reads_the_type_folder(stac: dict[str, Any]) -> None:
+@pytest.mark.parametrize("index", [503, "no collection column"])
+def test_index_failure_reads_the_type_folder(stac: dict[str, Any], index: int | str) -> None:
     expected = _fetch(OSMFilters.WATER_BODY)
-    stac["answers"][f"/{LATEST}/collections.parquet"] = 503
+    stac["answers"][f"/{LATEST}/collections.parquet"] = (
+        index if isinstance(index, int) else _parquet(pa.table({"type": ["Feature"]}))
+    )
 
     with patch("tiny_osm._overture.logger") as log:
         assert _fetch(OSMFilters.WATER_BODY) == expected
 
     log.warning.assert_called_once()
+
+
+def test_catalog_and_index_failure_raises(stac: dict[str, Any]) -> None:
+    # The newest folder in the bucket may be a release still uploading.
+    stac["answers"]["/catalog.json"] = 429
+    stac["answers"][f"/{LATEST}/collections.parquet"] = 429
+
+    with pytest.raises(tiny_osm.OvertureError, match=f"{LATEST}.*both failed.*release="):
+        _fetch(OSMFilters.HIGHWAY)
+
+
+def test_unreadable_rows_raise_overture_error(
+    stac: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def corrupt(_: object) -> None:
+        raise shapely.errors.GEOSException("ParseException: invalid WKB")
+
+    monkeypatch.setattr(shapely, "from_wkb", corrupt)
+
+    with pytest.raises(tiny_osm.OvertureError, match="invalid WKB"):
+        _fetch(OSMFilters.HIGHWAY)
+
+
+def test_missing_extra_raises_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("pyarrow", "pyarrow.compute", "pyarrow.dataset", "pyarrow.fs", "pyarrow.parquet"):
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.delitem(sys.modules, "tiny_osm._overture")
+    monkeypatch.delattr(tiny_osm, "_overture")
+
+    with pytest.raises(ImportError, match=r"tiny-osm\[overturemaps\]"):
+        _fetch(OSMFilters.HIGHWAY)
+
+
+def test_import_loads_neither_pyarrow_nor_shapely() -> None:
+    code = "import sys, tiny_osm; print([m for m in ('pyarrow', 'shapely') if m in sys.modules])"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+
+    assert out.stdout.strip() == "[]"
+
+
+def test_bucket_is_read_anonymously_in_its_region() -> None:
+    fs = _overture._filesystem()
+
+    assert isinstance(fs, pafs.S3FileSystem)
+    settings = fs.__reduce__()[1][0]
+    assert (settings["anonymous"], settings["region"]) == (True, "us-west-2")
 
 
 @pytest.mark.parametrize("status", [404, 410])
@@ -353,6 +475,11 @@ def test_overpass_arguments_raise(kwargs: dict[str, Any], name: str) -> None:
 def test_malformed_release_raises(release: str) -> None:
     with pytest.raises(tiny_osm.ValidationError, match="release id"):
         _fetch(OSMFilters.HIGHWAY, release=release)
+
+
+def test_overpass_arguments_are_checked_before_the_filter() -> None:
+    with pytest.raises(tiny_osm.ValidationError, match="servers"):
+        tiny_osm.fetch(*BOX, osm_filter=None, servers=[])  # type: ignore[arg-type]
 
 
 def test_release_with_overpass_raises() -> None:

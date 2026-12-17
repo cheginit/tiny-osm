@@ -180,11 +180,16 @@ ponds = tiny_osm.fetch(
 - Overture keeps a release public for about 60 days. After that a pinned release raises
     `tiny_osm.OvertureError`. `tiny_osm.configure_logger(level="INFO")` shows which
     release each call read.
-- When Overture's STAC catalog or file index fails, as it did with HTTP 429 for over a
-    minute on 2026-12-17, `fetch` takes the newest release in Overture's S3 bucket and
-    reads every file of the layer, about 10 s for roads.
+- Overture's STAC host answered HTTP 429 for over a minute on 2026-12-17. When its
+    catalog fails, `fetch` takes the newest release folder in Overture's S3 bucket and
+    reads it through the release's file index. When the file index fails, `fetch` reads
+    every file of the layer, about 10 s for roads, for a release the catalog or
+    `release` named; when both fail, it raises `tiny_osm.OvertureError`, since an
+    unannounced folder may still be uploading. Pin `release` for calls that must survive
+    an outage.
 - Overture splits and joins OSM ways at road connectors. A segment built from several
-    ways has no `osm_type` or `osm_id`; every feature has `overture_id`.
+    ways, or from any source besides one OSM element, has no `osm_type` or `osm_id`;
+    every feature has `overture_id`.
 - Road segments have no `lanes`, and Overture's class `unknown` has no OSM counterpart.
 - Overture's water features hold nothing tagged only `landuse=basin` or `basin=*`, so
     `WATER_BODY` misses detention basins mapped that way.

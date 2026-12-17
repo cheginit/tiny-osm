@@ -45,7 +45,8 @@ One-line summaries of the decisions any code change can break. The IDs point int
     D-10, D-18).
 - `source="overturemaps"` takes only the three presets and raises `ValidationError` for
     an Overpass-only argument; a failed STAC catalog or file index falls back to
-    Overture's S3 bucket (D-18).
+    Overture's S3 bucket, and an unpinned call whose catalog and index both fail raises
+    (D-18).
 - A bounding box over 2,500 km² splits into tiles, and features merge and deduplicate by
     `(type, id)` (D-04).
 - The mirror list comes from `servers=`, then `TINY_OSM_SERVERS`, then the defaults

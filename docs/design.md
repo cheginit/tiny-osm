@@ -451,14 +451,17 @@ GeoParquet release (D-18).
     those whose `source_tags`, the OSM tags, pass the preset's own Overpass tag clauses.
     Any other filter, and the Overpass-only `servers`, `include_node_ids`, `date`, and
     `cache_dir`, raise `ValidationError`; `include_nodes` keeps Point features. A
-    feature carries `overture_id`, and `osm_type` and `osm_id` only when one OSM element
-    is its whole source. `release` pins a release; the default is the STAC catalog's
-    `latest`, and the release read is logged at `INFO`. The release's STAC file index
-    picks the files whose row box overlaps the query box. A failed catalog falls back to
-    the newest release folder in the bucket and a failed index to every file of the
-    type's folder; an index answer of 404 or 410 means the release is gone and raises
-    `OvertureError`. Features whose geometry does not touch the box are dropped, and
-    polygons are wound as RFC 7946 asks.
+    feature carries `overture_id`, and `osm_type` and `osm_id` only when every
+    whole-feature source is one OSM element; an OSM tag of one of those three names is
+    dropped. `release` pins a release; the default is the STAC catalog's `latest`, and
+    the release read is logged at `INFO`. The release's STAC file index picks the files
+    whose row box overlaps or touches the query box. A failed or malformed catalog falls
+    back to the newest release folder in the bucket. A failed or malformed index falls
+    back to every file of the type's folder when the catalog or the caller named the
+    release, and raises `OvertureError` otherwise; an index answer of 404 or 410 means
+    the release is gone and raises. Any failure after the request, such as invalid WKB,
+    raises `OvertureError`. Features whose geometry does not touch the box are dropped,
+    and polygons are wound as RFC 7946 asks.
 - **Why:** The public Overpass servers allow few queries per IP (D-02, D-07), which a
     web app serving many users exceeds. On the 3 by 3 km Naperville, Illinois demo box
     (2026-12-17, release 2026-12-16.0), each Overture layer read in 1.7 to 2.8 s,
@@ -473,7 +476,9 @@ GeoParquet release (D-18).
     an error. The first source's `osm_id` on a segment Overture joined from several
     ways: a join on it would match the wrong way. STAC alone: on 2026-12-17
     `stac.overturemaps.org` answered 429, without Retry-After, to catalog and index
-    requests from one IP for over a minute while the S3 bucket answered.
+    requests from one IP for over a minute while the S3 bucket answered. Reading every
+    file of the newest bucket folder when catalog and index both fail: a release still
+    uploading would come back as a valid partial answer.
 - **Limits:** Overture's water features hold nothing tagged only `basin=*` or
     `landuse=basin`, so the demo box's one `basin=detention` pond is missing. Segments
     have no `lanes`, and Overture splits and joins OSM ways at connectors: 5,683
@@ -481,9 +486,9 @@ GeoParquet release (D-18).
     class, which uses OSM's values plus `unknown`. `WATERWAY` covers the waterway values
     Overture's water theme models; the demo box held streams and rivers only. A release
     stays public for about 60 days, so a pinned release stops working. Reading every
-    file of a type took 9.7 s for segments against 2.5 s with the index, and the newest
-    folder in the bucket can be a release the catalog does not list yet. The answer
-    cache (D-16) covers Overpass only.
+    file of a type took 9.7 s for segments against 2.5 s with the index. An unpinned
+    call fails while the catalog and the index both fail. The answer cache (D-16) covers
+    Overpass only.
 
 ## Lessons
 
