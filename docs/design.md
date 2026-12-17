@@ -456,24 +456,24 @@ GeoParquet release (D-18).
     dropped. `release` pins a release; the default is the STAC catalog's `latest`, and
     the release read is logged at `INFO`. The release's STAC file index, read once per
     process and release since a published index never changes, picks the files whose row
-    box overlaps or touches the query box. A STAC request gives up after 30 s. A failed or
-    malformed catalog falls back to the newest release folder in the bucket. A failed or
-    malformed index, or one that lists no file of the type, falls back to every file of
-    the type's folder when the catalog or the caller named the release, and raises
-    `OvertureError` otherwise; an index answer of 404 or 410 means the release is gone
-    and raises. Any failure after the request, such as invalid WKB, raises
+    box overlaps or touches the query box. A STAC request times out after 30 s. A failed
+    or malformed catalog falls back to the newest release folder in the bucket. A failed
+    or malformed index, or one that lists no file of the type, falls back to every file
+    of the type's folder when the catalog or the caller named the release. Otherwise it
+    raises `OvertureError`, and so does an index answer of 404 or 410, which means the
+    release is gone. Any failure after the request, such as invalid WKB, raises
     `OvertureError`, and shapely before 2.1, which lacks `orient_polygons`, raises
     `ImportError` before any request. Features whose geometry does not touch the box are
     dropped, and polygons are wound as RFC 7946 asks.
 - **Why:** The public Overpass servers allow few queries per IP (D-02, D-07), which a
-    web app serving many users exceeds. On the 3 by 3 km Naperville, Illinois demo box
-    (2026-12-17, release 2026-12-16.0), each Overture layer read in 1.7 to 2.8 s,
-    against 32 to 39 s per Overpass query on 2026-12-14. It gave 3,619 road segments of
-    370.7 km against 367.6 km of Overpass highways, the 16 `natural=water` ponds
-    Overpass gives, and the same 14 waterway ways as an Overpass download of 2026-12-10.
-    pyarrow and shapely with numpy weigh tens of megabytes, so they stay out of the
-    default install (D-01). The water presets match with their own strings, so the two
-    sources apply one rule.
+    web app serving many users exceeds. On a 3 by 3 km box in Naperville, Illinois
+    (-88.174, 41.763, -88.138, 41.789; 2026-12-17, release 2026-12-16.0), each Overture
+    layer read in 1.7 to 2.8 s, against 32 to 39 s per Overpass query on 2026-12-14. It
+    gave 3,619 road segments of 370.7 km against 367.6 km of Overpass highways, the 16
+    `natural=water` ponds Overpass gives, and the same 14 waterway ways as an Overpass
+    download of 2026-12-10. pyarrow and shapely with numpy weigh tens of megabytes, so
+    they stay out of the default install (D-01). The water presets match with their own
+    strings, so the two sources apply one rule.
 - **Rejected:** pyarrow and shapely as required dependencies, against D-01. Custom
     filters over the water theme: a filter for restaurants would return nothing without
     an error. The first source's `osm_id` on a segment Overture joined from several
@@ -482,16 +482,17 @@ GeoParquet release (D-18).
     requests from one IP for over a minute while the S3 bucket answered. Reading every
     file of the newest bucket folder when catalog and index both fail: a release still
     uploading would come back as a valid partial answer.
-- **Limits:** Overture's water features hold nothing tagged only `basin=*` or
-    `landuse=basin`, so the demo box's one `basin=detention` pond is missing. Segments
-    have no `lanes`, and Overture splits and joins OSM ways at connectors: 5,683
-    Overpass ways against 3,619 segments on the demo box. `highway` holds Overture's
-    class, which uses OSM's values plus `unknown`. `WATERWAY` covers the waterway values
-    Overture's water theme models; the demo box held streams and rivers only. A release
-    stays public for about 60 days, so a pinned release stops working. Reading every
-    file of a type took 9.7 s for segments against 2.5 s with the index. An unpinned
-    call fails while the catalog and the index both fail. The answer cache (D-16) covers
-    Overpass only.
+- **Limits:** On the three US boxes checked (2026-12-17), Overture's water features held
+    nothing tagged only `basin=*` or `landuse=basin`, so the Naperville box's one
+    `basin=detention` pond is missing. Segments have no `lanes`, and Overture splits and
+    joins OSM ways at connectors: 5,683 Overpass ways against 3,619 segments on that
+    box. `highway` holds Overture's class, which uses OSM's values plus `unknown`.
+    `WATERWAY` covers the waterway values Overture's water theme models: streams and
+    rivers on the Naperville box, plus drains, ditches, and canals in the Austin
+    example. A release stays public for about 60 days, so a pinned release stops
+    working. Reading every file of a type took 9.7 s for segments against 2.5 s with the
+    index. An unpinned call fails while the catalog and the index both fail. The answer
+    cache (D-16) covers Overpass only.
 
 ## Lessons
 

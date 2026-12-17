@@ -182,19 +182,21 @@ ponds = tiny_osm.fetch(
     release each call read.
 - Overture's STAC host answered HTTP 429 for over a minute on 2026-12-17. When its
     catalog fails, `fetch` takes the newest release folder in Overture's S3 bucket and
-    reads it through the release's file index. When the file index fails, `fetch` reads
-    every file of the layer, about 10 s for roads, for a release the catalog or
-    `release` named; when both fail, it raises `tiny_osm.OvertureError`, since an
-    unannounced folder may still be uploading. A process reads each release's index
-    once, so after its first call it survives an outage too; pin `release` for calls
-    that must survive one from the start.
+    reads it through the release's file index. When the file index fails for a release
+    the catalog or `release` named, `fetch` reads every file of the layer, about 10 s
+    for roads. When both fail, it raises `tiny_osm.OvertureError`, since an unannounced
+    folder may still be uploading. A process reads each release's index once, so after
+    its first call it survives an outage too; pin `release` for calls that must survive
+    one from the start.
 - Overture splits and joins OSM ways at road connectors. A feature has `osm_type` and
     `osm_id` only when Overture lists one OSM element as the source of the whole
     feature, so a segment built from several ways has neither; every feature has
     `overture_id`.
-- Road segments have no `lanes`, and Overture's class `unknown` has no OSM counterpart.
-- Overture's water features hold nothing tagged only `landuse=basin` or `basin=*`, so
-    `WATER_BODY` misses detention basins mapped that way.
+- Road segments have no `lanes`, and Overture's class `unknown` is not an OSM `highway`
+    value.
+- On the three US boxes checked (2026-12-17), Overture's water features held nothing
+    tagged only `landuse=basin` or `basin=*`, so `WATER_BODY` missed detention basins
+    mapped that way.
 - Any other filter, or `servers`, `include_node_ids`, `date`, or `cache_dir`, raises
     `tiny_osm.ValidationError`. `include_nodes=True` adds the Point features.
 

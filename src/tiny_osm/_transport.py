@@ -1,6 +1,7 @@
 """HTTP to the Overpass mirrors: failover, backoff, and the per-mirror 429 cooldown.
 
-The only module that imports ``httpx2``; it also reads Overture Maps' release catalog.
+The only module that imports ``httpx2``; it also reads Overture Maps' release catalog and
+file index.
 """
 
 from __future__ import annotations
