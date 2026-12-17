@@ -42,6 +42,7 @@ _HTTP_HEADERS = {
     "referer": _USER_AGENT,
     "Accept-Language": "en",
 }
+_GET_TIMEOUT = 30  # seconds for a plain GET, such as Overture's 150 KB file index
 _STATUS_POLL_PAUSE = 5  # seconds between /status re-polls when no slot is free
 _STATUS_POLL_MAX = 12  # maximum number of /status polls before giving up
 _SLOT_WAIT_MAX = _STATUS_POLL_PAUSE * _STATUS_POLL_MAX  # longest sleep for an announced slot
@@ -258,7 +259,8 @@ def _send(mirror: str, method: str, url: str | httpx2.URL, **kwargs: Any) -> htt
 
 def get(url: str) -> bytes:
     """Return the body of one GET to *url*; an error status raises ``httpx2.HTTPStatusError``."""
-    return _send(_server(url), "GET", url).content
+    # Callers fall back on failure, so a hung server should not hold them for 210 s.
+    return _send(_server(url), "GET", url, timeout=_GET_TIMEOUT).content
 
 
 def _note_failure(mirror: str, exc: httpx2.HTTPError, refused: set[str]) -> None:

@@ -185,8 +185,9 @@ ponds = tiny_osm.fetch(
     reads it through the release's file index. When the file index fails, `fetch` reads
     every file of the layer, about 10 s for roads, for a release the catalog or
     `release` named; when both fail, it raises `tiny_osm.OvertureError`, since an
-    unannounced folder may still be uploading. Pin `release` for calls that must survive
-    an outage.
+    unannounced folder may still be uploading. A process reads each release's index
+    once, so after its first call it survives an outage too; pin `release` for calls
+    that must survive one from the start.
 - Overture splits and joins OSM ways at road connectors. A feature has `osm_type` and
     `osm_id` only when Overture lists one OSM element as the source of the whole
     feature, so a segment built from several ways has neither; every feature has

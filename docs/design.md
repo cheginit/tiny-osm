@@ -454,14 +454,17 @@ GeoParquet release (D-18).
     feature carries `overture_id`, and `osm_type` and `osm_id` only when every
     whole-feature source is one OSM element; an OSM tag of one of those three names is
     dropped. `release` pins a release; the default is the STAC catalog's `latest`, and
-    the release read is logged at `INFO`. The release's STAC file index picks the files
-    whose row box overlaps or touches the query box. A failed or malformed catalog falls
-    back to the newest release folder in the bucket. A failed or malformed index falls
-    back to every file of the type's folder when the catalog or the caller named the
-    release, and raises `OvertureError` otherwise; an index answer of 404 or 410 means
-    the release is gone and raises. Any failure after the request, such as invalid WKB,
-    raises `OvertureError`. Features whose geometry does not touch the box are dropped,
-    and polygons are wound as RFC 7946 asks.
+    the release read is logged at `INFO`. The release's STAC file index, read once per
+    process and release since a published index never changes, picks the files whose row
+    box overlaps or touches the query box. A STAC request gives up after 30 s. A failed or
+    malformed catalog falls back to the newest release folder in the bucket. A failed or
+    malformed index, or one that lists no file of the type, falls back to every file of
+    the type's folder when the catalog or the caller named the release, and raises
+    `OvertureError` otherwise; an index answer of 404 or 410 means the release is gone
+    and raises. Any failure after the request, such as invalid WKB, raises
+    `OvertureError`, and shapely before 2.1, which lacks `orient_polygons`, raises
+    `ImportError` before any request. Features whose geometry does not touch the box are
+    dropped, and polygons are wound as RFC 7946 asks.
 - **Why:** The public Overpass servers allow few queries per IP (D-02, D-07), which a
     web app serving many users exceeds. On the 3 by 3 km Naperville, Illinois demo box
     (2026-12-17, release 2026-12-16.0), each Overture layer read in 1.7 to 2.8 s,

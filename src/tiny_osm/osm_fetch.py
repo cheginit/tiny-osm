@@ -50,19 +50,37 @@ class OSMFilters:
     )
 
 
-def _overture_type(filters: list[str], release: str | None, **overpass_only: Any) -> str:
-    """Return the Overture type that serves *filters*, after checking the other arguments."""
-    given = [name for name, value in overpass_only.items() if value not in (None, False)]
+def _overture_args(
+    osm_filter: str | Sequence[str],
+    release: str | None,
+    *,
+    servers: Sequence[str] | None,
+    include_node_ids: bool,
+    date: str | dt.date | None,
+    cache_dir: str | os.PathLike[str] | None,
+) -> tuple[str, list[str]]:
+    """Return the Overture type and the filters for *osm_filter*, after checking the rest."""
+    given = [
+        name
+        for name, value in (
+            ("servers", servers),
+            ("include_node_ids", include_node_ids or None),
+            ("date", date),
+            ("cache_dir", cache_dir),
+        )
+        if value is not None
+    ]
     if given:
         msg = f'source="overturemaps" does not take {", ".join(given)}'
         raise ValidationError(msg)
     if release is not None and not OVERTURE_RELEASE.fullmatch(str(release)):
         msg = f'release must be an Overture release id such as "2026-12-16.0", got {release!r}'
         raise ValidationError(msg)
+    filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
     if filters == [OSMFilters.HIGHWAY]:
-        return "segment"
+        return "segment", filters
     if filters in (sorted(OSMFilters.WATER_BODY), [OSMFilters.WATERWAY]):
-        return "water"
+        return "water", filters
     msg = (
         'source="overturemaps" takes only OSMFilters.HIGHWAY, OSMFilters.WATERWAY, '
         "or OSMFilters.WATER_BODY"
@@ -192,9 +210,8 @@ def fetch(
     """
     validate_bbox(left, bottom, right, top)
     if source == "overturemaps":
-        filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
-        overture_type = _overture_type(
-            filters,
+        overture_type, filters = _overture_args(
+            osm_filter,
             release,
             servers=servers,
             include_node_ids=include_node_ids,

@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import httpx2
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
@@ -258,6 +259,7 @@ def stac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(_transport, "_CLIENTS", {_transport._server(STAC): client})
     bucket = pafs.SubTreeFileSystem(str(tmp_path), pafs.LocalFileSystem())
     monkeypatch.setattr(_overture, "_filesystem", lambda: bucket)
+    _overture._index.cache_clear()
     return {"answers": answers, "requests": requests}
 
 
@@ -362,17 +364,85 @@ def test_catalog_failure_takes_the_newest_release_in_the_bucket(
     log.info.assert_called_once_with(f"reading Overture Maps release {LATEST}")
 
 
-@pytest.mark.parametrize("index", [503, "no collection column"])
+@pytest.mark.parametrize("index", [503, "no collection column", "no water rows"])
 def test_index_failure_reads_the_type_folder(stac: dict[str, Any], index: int | str) -> None:
     expected = _fetch(OSMFilters.WATER_BODY)
-    stac["answers"][f"/{LATEST}/collections.parquet"] = (
-        index if isinstance(index, int) else _parquet(pa.table({"type": ["Feature"]}))
-    )
+    _overture._index.cache_clear()
+    url = f"/{LATEST}/collections.parquet"
+    if index == "no collection column":
+        index = _parquet(pa.table({"type": ["Feature"]}))
+    elif index == "no water rows":
+        # A renamed collection must not read as an empty area.
+        full = pq.read_table(io.BytesIO(stac["answers"][url]))
+        index = _parquet(full.filter(pc.field("collection") == "segment"))
+    stac["answers"][url] = index
 
     with patch("tiny_osm._overture.logger") as log:
         assert _fetch(OSMFilters.WATER_BODY) == expected
 
     log.warning.assert_called_once()
+
+
+def test_index_is_read_once_per_release(stac: dict[str, Any]) -> None:
+    expected = _fetch(OSMFilters.HIGHWAY)
+    _fetch(OSMFilters.WATER_BODY)
+    # Once read, the index carries an unpinned call through a later outage of the host.
+    stac["answers"]["/catalog.json"] = 429
+    stac["answers"][f"/{LATEST}/collections.parquet"] = 429
+
+    assert _fetch(OSMFilters.HIGHWAY) == expected
+    assert stac["requests"].count(f"/{LATEST}/collections.parquet") == 1
+
+
+def test_pinned_release_survives_a_stac_outage(stac: dict[str, Any]) -> None:
+    expected = _fetch(OSMFilters.HIGHWAY)
+    _overture._index.cache_clear()
+    stac["answers"]["/catalog.json"] = 429
+    stac["answers"][f"/{LATEST}/collections.parquet"] = 429
+
+    assert _fetch(OSMFilters.HIGHWAY, release=LATEST) == expected
+
+
+def test_box_over_a_file_with_no_feature_in_it(stac: dict[str, Any]) -> None:
+    fc = tiny_osm.fetch(-88.9, 41.1, -88.8, 41.2, OSMFilters.HIGHWAY, source="overturemaps")
+
+    assert fc == {"type": "FeatureCollection", "features": []}
+
+
+def test_get_gives_up_after_its_own_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Any] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx2.Response(200, content=b"{}")
+
+    client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    monkeypatch.setattr(_transport, "_CLIENTS", {_transport._server(STAC): client})
+
+    assert _transport.get(f"{STAC}/catalog.json") == b"{}"
+    assert seen == [30]
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        (
+            [
+                *_osm("w101@3"),
+                {"property": "/properties/names", "dataset": "Other", "record_id": "n"},
+            ],
+            {"osm_type": "way", "osm_id": 101},
+        ),
+        (None, {}),
+        ([], {}),
+        ([None], {}),
+        (_osm("w²@1"), {}),
+    ],
+)
+def test_osm_ref_reads_the_whole_feature_source(
+    sources: list[dict[str, str]] | None, expected: dict[str, Any]
+) -> None:
+    assert _overture._osm_ref(sources) == expected
 
 
 def test_catalog_and_index_failure_raises(stac: dict[str, Any]) -> None:
@@ -396,9 +466,21 @@ def test_unreadable_rows_raise_overture_error(
         _fetch(OSMFilters.HIGHWAY)
 
 
-def test_missing_extra_raises_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("pyarrow", "pyarrow.compute", "pyarrow.dataset", "pyarrow.fs", "pyarrow.parquet"):
-        monkeypatch.setitem(sys.modules, name, None)
+@pytest.mark.parametrize("missing", ["pyarrow", "shapely", "shapely 2.0"])
+def test_missing_extra_raises_import_error(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    if missing == "pyarrow":
+        for name in (
+            "pyarrow",
+            "pyarrow.compute",
+            "pyarrow.dataset",
+            "pyarrow.fs",
+            "pyarrow.parquet",
+        ):
+            monkeypatch.setitem(sys.modules, name, None)
+    elif missing == "shapely":
+        monkeypatch.setitem(sys.modules, "shapely", None)
+    else:
+        monkeypatch.delattr(shapely, "orient_polygons")
     monkeypatch.delitem(sys.modules, "tiny_osm._overture")
     monkeypatch.delattr(tiny_osm, "_overture")
 
@@ -477,9 +559,10 @@ def test_malformed_release_raises(release: str) -> None:
         _fetch(OSMFilters.HIGHWAY, release=release)
 
 
-def test_overpass_arguments_are_checked_before_the_filter() -> None:
+@pytest.mark.parametrize("source", ["overpass", "overturemaps"])
+def test_arguments_are_checked_before_the_filter(source: str) -> None:
     with pytest.raises(tiny_osm.ValidationError, match="servers"):
-        tiny_osm.fetch(*BOX, osm_filter=None, servers=[])  # type: ignore[arg-type]
+        tiny_osm.fetch(*BOX, osm_filter=None, servers=[], source=source)  # type: ignore[arg-type]
 
 
 def test_release_with_overpass_raises() -> None:
