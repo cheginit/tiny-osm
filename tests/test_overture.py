@@ -386,7 +386,7 @@ def test_index_failure_reads_the_type_folder(stac: dict[str, Any], index: int | 
 def test_index_is_read_once_per_release(stac: dict[str, Any]) -> None:
     expected = _fetch(OSMFilters.HIGHWAY)
     _fetch(OSMFilters.WATER_BODY)
-    # Once read, the index carries an unpinned call through a later outage of the host.
+    # With the index cached, an unpinned call still succeeds through a later outage of the host.
     stac["answers"]["/catalog.json"] = 429
     stac["answers"][f"/{LATEST}/collections.parquet"] = 429
 

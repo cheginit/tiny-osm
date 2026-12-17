@@ -63,7 +63,10 @@ def _detail(exc: Exception) -> str:
 
 
 def _gone(exc: Exception) -> bool:
-    """Whether *exc* says the release is not public: STAC answered 410 on 2026-12-17."""
+    """Whether *exc* says the release is no longer public.
+
+    An index answer of 404 or 410, or a missing release folder, says so.
+    """
     status = getattr(getattr(exc, "response", None), "status_code", None)
     return status in {404, 410} or isinstance(exc, FileNotFoundError)
 
@@ -86,15 +89,15 @@ def _filesystem() -> pafs.FileSystem:
 def _latest_release() -> tuple[str, bool]:
     """Return the latest release, and whether the STAC catalog named it.
 
-    Without the catalog, the newest release folder in the bucket, which may still be
-    uploading.
+    Without the catalog, it returns the newest release folder in the bucket, which may
+    still be uploading.
     """
     try:
         latest = json.loads(get(_CATALOG_URL))["latest"]
         if not isinstance(latest, str) or not OVERTURE_RELEASE.fullmatch(latest):
             msg = f"latest is not a release id: {latest!r}"
             raise ValueError(msg)
-    except Exception as exc:  # noqa: BLE001 - stac.overturemaps.org answered 429 on 2026-12-17
+    except Exception as exc:  # noqa: BLE001 - any catalog failure falls back to the bucket
         logger.warning(f"Overture's STAC catalog failed ({_detail(exc)}); using the bucket's list")
     else:
         return latest, True
@@ -109,7 +112,7 @@ def _latest_release() -> tuple[str, bool]:
 
 @functools.lru_cache(maxsize=8)
 def _index(release: str) -> pa.Table:
-    """Return the release's STAC file index, read once per process: it never changes."""
+    """Return the release's STAC file index, read once per process since it never changes."""
     return pq.read_table(io.BytesIO(get(_INDEX_URL.format(release=release))))
 
 

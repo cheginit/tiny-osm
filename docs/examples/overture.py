@@ -91,9 +91,9 @@ streets[["highway", "osm_type", "osm_id", "overture_id"]].head()
 
 # %% [markdown]
 # A water feature carries its OSM tags, and `WATER_BODY` and `WATERWAY` keep the
-# features whose tags pass the same rules as the Overpass filters. Overture has no
-# feature tagged only `landuse=basin` or `basin=*`, so detention basins mapped that way
-# are missing.
+# features whose tags pass the same rules as the Overpass filters. On the US boxes
+# checked, Overture held no water feature tagged only `landuse=basin` or `basin=*`, so
+# detention basins mapped that way were missing.
 
 # %%
 water_bodies.reindex(columns=["natural", "water", "osm_type", "osm_id"]).head(10)

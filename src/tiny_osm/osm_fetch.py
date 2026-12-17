@@ -164,8 +164,10 @@ def fetch(
         The Overture release to read, such as ``"2026-12-16.0"``, for
         ``source="overturemaps"`` only.  Defaults to the latest release.  Overture
         keeps a release public for about 60 days.  The release read is logged at
-        ``INFO``.  A pinned release is still read, file by file, while Overture's
-        STAC host fails; an unpinned call then raises ``OvertureError``.
+        ``INFO``.  While Overture's STAC catalog and file index both fail, a
+        pinned release is still read, file by file, and an unpinned call raises
+        ``OvertureError`` unless an earlier call in the process read the newest
+        release's index.
 
     Returns
     -------
@@ -190,7 +192,8 @@ def fetch(
         If Overture's release catalog, file index, or data files cannot be read,
         such as a ``release`` that is no longer public.
     ImportError
-        If ``source="overturemaps"`` and pyarrow or shapely is not installed.
+        If ``source="overturemaps"`` and pyarrow, or shapely 2.1 or newer, is not
+        installed.
     OSError
         If ``cache_dir`` cannot be created or written.
 
