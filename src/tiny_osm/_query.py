@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 from typing import TYPE_CHECKING
 
 from tiny_osm.exceptions import ValidationError
@@ -15,6 +16,7 @@ OVERPASS_SERVER_TIMEOUT = 180  # seconds the server spends executing the query
 _MAX_QUERY_AREA_M2 = 50_000 * 50_000  # 2 500 km²
 # Overpass holds no history before this; an earlier date silently returns this state.
 _HISTORY_START = dt.datetime(2012, 9, 12, 6, 55, tzinfo=dt.UTC)
+OVERTURE_RELEASE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+")  # such as 2026-12-16.0
 
 
 def overpass_date(value: str | dt.date) -> str:
