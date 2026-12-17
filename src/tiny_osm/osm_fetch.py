@@ -155,8 +155,8 @@ def fetch(
         A GeoJSON FeatureCollection dict, ``{"type": "FeatureCollection",
         "features": [...]}``, where every feature has an ``osm_type`` and
         ``osm_id`` in its ``properties`` alongside the OSM tags.  An Overture
-        feature has them only when one OSM element is its whole source, and
-        always has ``overture_id``.
+        feature has them only when Overture lists one OSM element as the source
+        of the whole feature, and always has ``overture_id``.
 
     Raises
     ------

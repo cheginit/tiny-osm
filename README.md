@@ -187,9 +187,10 @@ ponds = tiny_osm.fetch(
     `release` named; when both fail, it raises `tiny_osm.OvertureError`, since an
     unannounced folder may still be uploading. Pin `release` for calls that must survive
     an outage.
-- Overture splits and joins OSM ways at road connectors. A segment built from several
-    ways, or from any source besides one OSM element, has no `osm_type` or `osm_id`;
-    every feature has `overture_id`.
+- Overture splits and joins OSM ways at road connectors. A feature has `osm_type` and
+    `osm_id` only when Overture lists one OSM element as the source of the whole
+    feature, so a segment built from several ways has neither; every feature has
+    `overture_id`.
 - Road segments have no `lanes`, and Overture's class `unknown` has no OSM counterpart.
 - Overture's water features hold nothing tagged only `landuse=basin` or `basin=*`, so
     `WATER_BODY` misses detention basins mapped that way.
