@@ -32,6 +32,10 @@ dynamic = [
 dependencies = [
   "httpx2",
 ]
+optional-dependencies.overturemaps = [
+  "pyarrow",
+  "shapely>=2.1",
+]
 urls.Changelog = "https://github.com/cheginit/tiny-osm/blob/main/CHANGELOG.md"
 urls.CI = "https://github.com/cheginit/tiny-osm/actions"
 urls.Documentation = "https://cheginit.github.io/tiny-osm"
@@ -55,12 +59,14 @@ test = [
   "coverage[toml]",
   # The optional faster JSON decoder; tests/test_transport.py runs both decoders.
   "msgspec>=0.20,<1",
+  # pyarrow and shapely make the overturemaps extra.
+  "pyarrow",
   "pytest",
   "pytest-cov",
   "pytest-sugar",
   "pytest-xdist",
-  # The reference for multipolygon assembly in tests/test_even_odd.py; never a runtime import.
-  "shapely>=2",
+  # Also the reference for multipolygon assembly in tests/test_even_odd.py.
+  "shapely>=2.1",
 ]
 docs = [
   "mkdocstrings-python",
@@ -79,7 +85,10 @@ typecheck = [
   # What docs/examples/*.py imports, so pyright can check it.
   "geopandas",
   "matplotlib",
+  # The overturemaps extra, which src/tiny_osm/_overture.py imports.
+  "pyarrow",
   "pyright",
+  "shapely>=2.1",
 ]
 
 [tool.hatch]

@@ -147,6 +147,50 @@ fc = tiny_osm.fetch(
 export TINY_OSM_SERVERS="https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass-api.de/api/interpreter"
 ```
 
+### Overture Maps
+
+`source="overturemaps"` reads the three presets from the public GeoParquet release of
+[Overture Maps](https://overturemaps.org), which is built from OSM, and sends no
+Overpass query. Over a 3 by 3 km box each layer took 2 to 3 s (2026-12-17), against 32
+to 39 s per Overpass query. It needs the `overturemaps` extra, which adds `pyarrow` and
+`shapely`:
+
+```console
+pip install "tiny-osm[overturemaps]"
+```
+
+```python
+roads = tiny_osm.fetch(*bbox, osm_filter=tiny_osm.OSMFilters.HIGHWAY, source="overturemaps")
+
+# Pin a release; the default is the latest
+ponds = tiny_osm.fetch(
+    *bbox,
+    osm_filter=tiny_osm.OSMFilters.WATER_BODY,
+    source="overturemaps",
+    release="2026-12-16.0",
+)
+```
+
+| `osm_filter`            | What it reads                                                          |
+| ----------------------- | ---------------------------------------------------------------------- |
+| `OSMFilters.HIGHWAY`    | Road segments; the road class, in OSM's `highway` values, as `highway` |
+| `OSMFilters.WATER_BODY` | Water features whose OSM tags pass the preset's rules, with the tags   |
+| `OSMFilters.WATERWAY`   | Water features with a `waterway` tag, with their OSM tags              |
+
+- Overture keeps a release public for about 60 days. After that a pinned release raises
+    `tiny_osm.OvertureError`. `tiny_osm.configure_logger(level="INFO")` shows which
+    release each call read.
+- When Overture's STAC catalog or file index fails, as it did with HTTP 429 for over a
+    minute on 2026-12-17, `fetch` takes the newest release in Overture's S3 bucket and
+    reads every file of the layer, about 10 s for roads.
+- Overture splits and joins OSM ways at road connectors. A segment built from several
+    ways has no `osm_type` or `osm_id`; every feature has `overture_id`.
+- Road segments have no `lanes`, and Overture's class `unknown` has no OSM counterpart.
+- Overture's water features hold nothing tagged only `landuse=basin` or `basin=*`, so
+    `WATER_BODY` misses detention basins mapped that way.
+- Any other filter, or `servers`, `include_node_ids`, `date`, or `cache_dir`, raises
+    `tiny_osm.ValidationError`. `include_nodes=True` adds the Point features.
+
 ### Logging
 
 `tiny-osm` logs to its own `tiny_osm` logger, which does not reach the root logger. The

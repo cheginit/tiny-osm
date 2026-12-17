@@ -8,8 +8,9 @@ project follows the
 ## Project
 
 `tiny-osm` fetches OpenStreetMap features for a bounding box from the Overpass API and
-returns a GeoJSON `FeatureCollection` dict. Its one public function is `fetch()`, with
-presets in `OSMFilters`; `README.md` shows the usage.
+returns a GeoJSON `FeatureCollection` dict; with `source="overturemaps"` it reads the
+presets from Overture Maps' GeoParquet release. Its one public function is `fetch()`,
+with presets in `OSMFilters`; `README.md` shows the usage.
 
 The Overpass servers are shared community services that ban IPs and user agents that
 overload them. Before any request to a live server, read
@@ -33,13 +34,18 @@ One-line summaries of the decisions any code change can break. The IDs point int
 `docs/design.md`.
 
 - `httpx2` is the one runtime dependency; `msgspec` decodes responses when installed,
-    the standard library's `json` otherwise (D-01).
+    the standard library's `json` otherwise (D-01). The `overturemaps` extra adds
+    pyarrow and shapely, which only `src/tiny_osm/_overture.py` imports (D-18).
 - `src/tiny_osm/_transport.py` is the only module that imports `httpx2` (D-11).
 - An invalid bounding box, `servers` list, or `date` raises `ValidationError`, a
     `ValueError`, before any request (D-12, D-15).
 - The API is blocking, and requests go out one at a time (D-02).
 - `fetch()` returns a GeoJSON `FeatureCollection` dict, with no geometry library on the
-    import path; shapely is a test-only reference (D-03, D-10).
+    default import path; shapely decodes `source="overturemaps"` features only (D-03,
+    D-10, D-18).
+- `source="overturemaps"` takes only the three presets and raises `ValidationError` for
+    an Overpass-only argument; a failed STAC catalog or file index falls back to
+    Overture's S3 bucket (D-18).
 - A bounding box over 2,500 km² splits into tiles, and features merge and deduplicate by
     `(type, id)` (D-04).
 - The mirror list comes from `servers=`, then `TINY_OSM_SERVERS`, then the defaults

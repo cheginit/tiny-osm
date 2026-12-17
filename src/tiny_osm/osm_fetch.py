@@ -2,7 +2,8 @@
 
 Large bounding boxes are automatically subdivided into tiles and fetched
 sequentially via the Overpass API.  Responses from every tile are merged,
-deduplicated by ``(type, id)``, and converted to valid GeoJSON.
+deduplicated by ``(type, id)``, and converted to valid GeoJSON.  With
+``source="overturemaps"`` the presets come from Overture Maps' GeoParquet release.
 """
 
 from __future__ import annotations
@@ -10,13 +11,19 @@ from __future__ import annotations
 import datetime as dt
 import os
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from tiny_osm import _cache
 from tiny_osm._geojson import FeatureMerger
-from tiny_osm._query import build_overpass_query, overpass_date, subdivide_bbox, validate_bbox
+from tiny_osm._query import (
+    OVERTURE_RELEASE,
+    build_overpass_query,
+    overpass_date,
+    subdivide_bbox,
+    validate_bbox,
+)
 from tiny_osm._transport import fetch_one_query, redact, resolve_servers
-from tiny_osm.exceptions import OverpassError
+from tiny_osm.exceptions import OverpassError, ValidationError
 
 __all__ = ["OSMFilters", "fetch"]
 
@@ -43,6 +50,26 @@ class OSMFilters:
     )
 
 
+def _overture_type(filters: list[str], release: str | None, **overpass_only: Any) -> str:
+    """Return the Overture type that serves *filters*, after checking the other arguments."""
+    given = [name for name, value in overpass_only.items() if value not in (None, False)]
+    if given:
+        msg = f'source="overturemaps" does not take {", ".join(given)}'
+        raise ValidationError(msg)
+    if release is not None and not OVERTURE_RELEASE.fullmatch(str(release)):
+        msg = f'release must be an Overture release id such as "2026-12-16.0", got {release!r}'
+        raise ValidationError(msg)
+    if filters == [OSMFilters.HIGHWAY]:
+        return "segment"
+    if filters in (sorted(OSMFilters.WATER_BODY), [OSMFilters.WATERWAY]):
+        return "water"
+    msg = (
+        'source="overturemaps" takes only OSMFilters.HIGHWAY, OSMFilters.WATERWAY, '
+        "or OSMFilters.WATER_BODY"
+    )
+    raise ValidationError(msg)
+
+
 def fetch(
     left: float,
     bottom: float,
@@ -55,6 +82,8 @@ def fetch(
     include_node_ids: bool = False,
     date: str | dt.date | None = None,
     cache_dir: str | os.PathLike[str] | None = None,
+    source: Literal["overpass", "overturemaps"] = "overpass",
+    release: str | None = None,
 ) -> dict[str, Any]:
     """Fetch OSM data within a bounding box as a GeoJSON FeatureCollection.
 
@@ -103,22 +132,46 @@ def fetch(
         set, otherwise no cache.  Entries never expire: pair the
         cache with ``date`` for answers that cannot go stale, or delete the
         directory to refresh it.
+    source : {"overpass", "overturemaps"}, optional
+        Where the features come from.  Defaults to ``"overpass"``, the Overpass
+        API.  ``"overturemaps"`` reads Overture Maps' public GeoParquet release,
+        which is built from OSM, with no Overpass query; it needs the
+        ``tiny-osm[overturemaps]`` extra and takes only the three presets.
+        ``OSMFilters.HIGHWAY`` gives Overture's road segments, with their road
+        class as ``highway``; ``OSMFilters.WATER_BODY`` and ``OSMFilters.WATERWAY``
+        give Overture's water features whose OSM tags pass the preset, with those
+        tags.  ``servers``, ``include_node_ids``, ``date``, and ``cache_dir``
+        apply to Overpass only.
+    release : str, optional
+        The Overture release to read, such as ``"2026-12-16.0"``, for
+        ``source="overturemaps"`` only.  Defaults to the latest release.  Overture
+        keeps a release public for about 60 days.  The release read is logged at
+        ``INFO``.
 
     Returns
     -------
     dict[str, Any]
         A GeoJSON FeatureCollection dict, ``{"type": "FeatureCollection",
         "features": [...]}``, where every feature has an ``osm_type`` and
-        ``osm_id`` in its ``properties`` alongside the OSM tags.
+        ``osm_id`` in its ``properties`` alongside the OSM tags.  An Overture
+        feature has them only when one OSM element is its whole source, and
+        always has ``overture_id``.
 
     Raises
     ------
     ValidationError
         If the bounding box is invalid, ``servers`` is empty, a server is not an
         http or https URL, ``date`` is malformed, before 2012-09-12 06:55 UTC, or
-        in the future, or ``cache_dir`` is empty. It subclasses ``ValueError``.
+        in the future, or ``cache_dir`` is empty. With ``source="overturemaps"``,
+        also if the filter is not a preset, ``release`` is not a release id, or
+        an Overpass-only argument is given. It subclasses ``ValueError``.
     OverpassError
         If all Overpass mirrors fail to return a response.
+    OvertureError
+        If Overture's release catalog, file index, or data files cannot be read,
+        such as a ``release`` that is no longer public.
+    ImportError
+        If ``source="overturemaps"`` and pyarrow or shapely is not installed.
     OSError
         If ``cache_dir`` cannot be created or written.
 
@@ -137,14 +190,39 @@ def fetch(
     ... )
     """
     validate_bbox(left, bottom, right, top)
+    # One query per tile covers every filter; a sorted list keys the cache in any order.
+    filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
+    if source == "overturemaps":
+        overture_type = _overture_type(
+            filters,
+            release,
+            servers=servers,
+            include_node_ids=include_node_ids,
+            date=date,
+            cache_dir=cache_dir,
+        )
+        from tiny_osm import _overture
+
+        return _overture.fetch(
+            (left, bottom, right, top),
+            overture_type,
+            filters,
+            include_nodes=include_nodes,
+            release=release,
+        )
+    if source != "overpass":
+        msg = f'source must be "overpass" or "overturemaps", got {source!r}'
+        raise ValidationError(msg)
+    if release is not None:
+        msg = 'release applies only to source="overturemaps"'
+        raise ValidationError(msg)
+
     servers = resolve_servers(servers)
     stamp = None if date is None else overpass_date(date)
     cache = _cache.resolve_cache_dir(cache_dir)
     if cache is not None:
         cache.mkdir(parents=True, exist_ok=True)
 
-    # One query per tile covers every filter; a sorted list keys the cache in any order.
-    filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
     tiles = subdivide_bbox(left, bottom, right, top) if filters else []
     queries = [
         build_overpass_query(

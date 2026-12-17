@@ -32,13 +32,16 @@ Each decision lists its status, the decision, why, what was rejected, and its li
 bounding box from the Overpass API and returns GeoJSON that `geopandas` and other
 readers take as is. It targets constrained installs (AWS Lambda, slim containers, CI
 runners) where `osmnx` and its dependency stack are too heavy, and it covers street
-networks, waterways, water bodies, and any other Overpass tag filter.
+networks, waterways, water bodies, and any other Overpass tag filter. On request it
+reads the street, waterway, and water-body presets from Overture Maps' OSM-derived
+GeoParquet release (D-18).
 
 ## Decisions
 
 ### D-01: One runtime dependency, httpx2
 
-- **Status:** accepted, 2026-12-10; optional decoder changed to msgspec 2026-12-11.
+- **Status:** accepted, 2026-12-10; optional decoder changed to msgspec 2026-12-11; the
+    `overturemaps` extra added 2026-12-17 (D-18).
 - **Decision:** `httpx2`, Pydantic's maintained fork of httpx, is the only runtime
     dependency. `msgspec` decodes responses when it is installed, and the standard
     library's `json` otherwise.
@@ -75,7 +78,8 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 
 - **Status:** accepted; relations filled by the even-odd rule on the integer grid, with
     outer and inner rings taken by block, and rings stitched from each role's noded
-    edges of odd count alone, since 2026-12-14.
+    edges of odd count alone, since 2026-12-14. Shapely decodes and winds the
+    `source="overturemaps"` features only, since 2026-12-17 (D-18).
 - **Decision:** `fetch()` returns a GeoJSON `FeatureCollection` dict built from the
     Overpass answer, which carries each way's and each relation member's coordinates
     inline (`out geom`, or `out tags geom` for ways without node ids, D-17): rings are
@@ -320,8 +324,8 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     sdist. Below those floors pixi builds the sdist, which needs a toolchain the user
     may lack.
 - **Test-only packages:** shapely, in the `test` group, is the reference that
-    `tests/test_even_odd.py` checks relation assembly against. Nothing in `src/` imports
-    it (D-03).
+    `tests/test_even_odd.py` checks relation assembly against. In `src/` only
+    `_overture.py` imports it, as part of the `overturemaps` extra (D-03, D-18).
 - **Limits:** The environments do not install on Intel Macs.
 
 ### D-11: One module owns HTTP
@@ -329,8 +333,10 @@ networks, waterways, water bodies, and any other Overpass tag filter.
 - **Status:** accepted, 2026-12-10.
 - **Decision:** `src/tiny_osm/_transport.py` is the only module that imports `httpx2`.
     It holds the mirror list, the pooled clients, failover, backoff, and the cooldown
-    (D-05 to D-08). `_query.py` holds the bounding-box tiling and query building, and
-    `osm_fetch.py` holds the public `fetch()` and `OSMFilters`.
+    (D-05 to D-08), and its `get` reads Overture's STAC catalog and file index (D-18).
+    `_query.py` holds the bounding-box tiling and query building, `osm_fetch.py` holds
+    the public `fetch()` and `OSMFilters`, and `_overture.py` reads Overture's files
+    through pyarrow's S3 client.
 - **Why:** Swapping the HTTP library, or a test mocking the wire, touches one file.
 
 ### D-12: `ValidationError` for bad arguments
@@ -433,6 +439,51 @@ networks, waterways, water bodies, and any other Overpass tag filter.
     RFC 7946 winding reverses. A way whose `nodes` is not a list of integers as long as
     its geometry gets no `osm_nodes`, nor does a way cut at the antimeridian (D-03),
     since the cut adds coordinates that no node holds.
+
+### D-18: Overture Maps as a second source for the presets
+
+- **Status:** accepted, 2026-12-17.
+- **Decision:** `fetch(..., source="overturemaps")` reads the presets from Overture
+    Maps' public GeoParquet release on S3 through the `overturemaps` extra, pyarrow and
+    shapely, which only `_overture.py` imports. `OSMFilters.HIGHWAY` reads `segment`
+    features of subtype `road`, with the road class as `highway`.
+    `OSMFilters.WATER_BODY` and `OSMFilters.WATERWAY` read `water` features and keep
+    those whose `source_tags`, the OSM tags, pass the preset's own Overpass tag clauses.
+    Any other filter, and the Overpass-only `servers`, `include_node_ids`, `date`, and
+    `cache_dir`, raise `ValidationError`; `include_nodes` keeps Point features. A
+    feature carries `overture_id`, and `osm_type` and `osm_id` only when one OSM element
+    is its whole source. `release` pins a release; the default is the STAC catalog's
+    `latest`, and the release read is logged at `INFO`. The release's STAC file index
+    picks the files whose row box overlaps the query box. A failed catalog falls back to
+    the newest release folder in the bucket and a failed index to every file of the
+    type's folder; an index answer of 404 or 410 means the release is gone and raises
+    `OvertureError`. Features whose geometry does not touch the box are dropped, and
+    polygons are wound as RFC 7946 asks.
+- **Why:** The public Overpass servers allow few queries per IP (D-02, D-07), which a
+    web app serving many users exceeds. On the 3 by 3 km Naperville, Illinois demo box
+    (2026-12-17, release 2026-12-16.0), each Overture layer read in 1.7 to 2.8 s,
+    against 32 to 39 s per Overpass query on 2026-12-14. It gave 3,619 road segments of
+    370.7 km against 367.6 km of Overpass highways, the 16 `natural=water` ponds
+    Overpass gives, and the same 14 waterway ways as an Overpass download of 2026-12-10.
+    pyarrow and shapely with numpy weigh tens of megabytes, so they stay out of the
+    default install (D-01). The water presets match with their own strings, so the two
+    sources apply one rule.
+- **Rejected:** pyarrow and shapely as required dependencies, against D-01. Custom
+    filters over the water theme: a filter for restaurants would return nothing without
+    an error. The first source's `osm_id` on a segment Overture joined from several
+    ways: a join on it would match the wrong way. STAC alone: on 2026-12-17
+    `stac.overturemaps.org` answered 429, without Retry-After, to catalog and index
+    requests from one IP for over a minute while the S3 bucket answered.
+- **Limits:** Overture's water features hold nothing tagged only `basin=*` or
+    `landuse=basin`, so the demo box's one `basin=detention` pond is missing. Segments
+    have no `lanes`, and Overture splits and joins OSM ways at connectors: 5,683
+    Overpass ways against 3,619 segments on the demo box. `highway` holds Overture's
+    class, which uses OSM's values plus `unknown`. `WATERWAY` covers the waterway values
+    Overture's water theme models; the demo box held streams and rivers only. A release
+    stays public for about 60 days, so a pinned release stops working. Reading every
+    file of a type took 9.7 s for segments against 2.5 s with the index, and the newest
+    folder in the bucket can be a release the catalog does not list yet. The answer
+    cache (D-16) covers Overpass only.
 
 ## Lessons
 

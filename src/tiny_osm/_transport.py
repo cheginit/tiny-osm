@@ -1,6 +1,6 @@
 """HTTP to the Overpass mirrors: failover, backoff, and the per-mirror 429 cooldown.
 
-The only module that imports ``httpx2``.
+The only module that imports ``httpx2``; it also reads Overture Maps' release catalog.
 """
 
 from __future__ import annotations
@@ -254,6 +254,11 @@ def _send(mirror: str, method: str, url: str | httpx2.URL, **kwargs: Any) -> htt
             raise status from None
         raise
     return resp
+
+
+def get(url: str) -> bytes:
+    """Return the body of one GET to *url*; an error status raises ``httpx2.HTTPStatusError``."""
+    return _send(_server(url), "GET", url).content
 
 
 def _note_failure(mirror: str, exc: httpx2.HTTPError, refused: set[str]) -> None:

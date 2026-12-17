@@ -10,4 +10,6 @@ The public function, its filter presets, the logging setup, and the errors it ra
 
 ::: tiny_osm.OverpassError
 
+::: tiny_osm.OvertureError
+
 ::: tiny_osm.ValidationError
