@@ -7,6 +7,7 @@ Copyright (c) 2023 Overture Maps Foundation.
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import re
@@ -19,6 +20,7 @@ try:
     import pyarrow.fs as pafs
     import pyarrow.parquet as pq
     import shapely
+    from shapely import orient_polygons  # new in shapely 2.1
 except ImportError as exc:
     msg = 'source="overturemaps" needs pyarrow and shapely: pip install "tiny-osm[overturemaps]"'
     raise ImportError(msg) from exc
@@ -105,6 +107,12 @@ def _latest_release() -> tuple[str, bool]:
     return newest, False
 
 
+@functools.lru_cache(maxsize=8)
+def _index(release: str) -> pa.Table:
+    """Return the release's STAC file index, read once per process: it never changes."""
+    return pq.read_table(io.BytesIO(get(_INDEX_URL.format(release=release))))
+
+
 def _files(overture_type: str, bbox: Box, release: str, *, named: bool) -> str | list[str]:
     """Return the release's *overture_type* files that the STAC index places over *bbox*.
 
@@ -113,12 +121,13 @@ def _files(overture_type: str, bbox: Box, release: str, *, named: bool) -> str |
     release; a folder the catalog never named may be a partial upload.
     """
     try:
-        index = pq.read_table(io.BytesIO(get(_INDEX_URL.format(release=release))))
-        rows = index.filter(
-            (pc.field("collection") == overture_type)
-            & (pc.field("type") == "Feature")
-            & _overlaps(bbox)
+        of_type = _index(release).filter(
+            (pc.field("collection") == overture_type) & (pc.field("type") == "Feature")
         )
+        if of_type.num_rows == 0:  # a renamed collection would read as an empty area
+            msg = f"the index lists no {overture_type} files"
+            raise ValueError(msg)
+        rows = of_type.filter(_overlaps(bbox))
         return [
             assets["aws"]["alternate"]["s3"]["href"].removeprefix("s3://")
             for assets in rows.column("assets").to_pylist()
@@ -138,13 +147,13 @@ def _files(overture_type: str, bbox: Box, release: str, *, named: bool) -> str |
 
 def _osm_ref(sources: list[dict[str, Any]] | None) -> dict[str, Any]:
     """Return ``osm_type`` and ``osm_id`` when one OSM element is the whole feature's source."""
-    whole = [s for s in sources or [] if not s.get("property")]
+    whole = [s for s in sources or [] if s and not s.get("property")]
     records = {str(s.get("record_id")).partition("@")[0] for s in whole}
     if len(records) != 1 or any(s.get("dataset") != "OpenStreetMap" for s in whole):
         return {}
     (record,) = records
     kind = _OSM_TYPES.get(record[:1])
-    if kind is None or not record[1:].isdigit():
+    if kind is None or not (record[1:].isascii() and record[1:].isdigit()):
         return {}
     return {"osm_type": kind, "osm_id": int(record[1:])}
 
@@ -164,7 +173,7 @@ def _collection(
     keep = shapely.intersects(geoms, shapely.box(*bbox))
     if not include_nodes:
         keep &= shapely.get_dimensions(geoms) > 0
-    geoms = shapely.orient_polygons(geoms)  # RFC 7946: shells counterclockwise
+    geoms = orient_polygons(geoms)  # RFC 7946: shells counterclockwise
     ids = table.column("id").to_pylist()
     sources = table.column("sources").to_pylist()
     values = table.column(tags_column).to_pylist()
