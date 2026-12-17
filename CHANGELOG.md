@@ -6,6 +6,30 @@ news fragments that pull requests add to `changes/`. This project follows
 
 <!-- towncrier release notes start -->
 
+## v0.4.0 (2026-12-17)
+
+This release adds Overture Maps as a second source for the street, waterway, and
+water-body presets. `fetch(..., source="overturemaps")` reads Overture's OSM-derived
+GeoParquet release through the new `overturemaps` extra and sends no Overpass query, and
+a new example notebook shows it over Austin, TX.
+
+### New Features
+
+- `fetch(..., source="overturemaps")` reads `OSMFilters.HIGHWAY`,
+    `OSMFilters.WATER_BODY`, and `OSMFilters.WATERWAY` from the public GeoParquet
+    release of Overture Maps, which is built from OSM, with no Overpass query. It needs
+    the new `overturemaps` extra (`pip install "tiny-osm[overturemaps]"`), reads the
+    latest release unless `release` pins one, and raises the new
+    `tiny_osm.OvertureError` when a release cannot be read
+    ([#27](https://github.com/cheginit/tiny-osm/pull/27)).
+
+### Documentation
+
+- A new example notebook, "Overture Maps as the source", reads streets, waterways, and
+    water bodies over Austin, TX with `source="overturemaps"` and shows what the
+    features carry and how a release is chosen
+    ([#27](https://github.com/cheginit/tiny-osm/pull/27)).
+
 ## v0.3.0 (2026-12-15)
 
 This release rebuilds multipolygon assembly as an even-odd fill on the 1e-7 degree grid,
