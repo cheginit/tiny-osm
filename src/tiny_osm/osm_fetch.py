@@ -146,7 +146,8 @@ def fetch(
         The Overture release to read, such as ``"2026-12-16.0"``, for
         ``source="overturemaps"`` only.  Defaults to the latest release.  Overture
         keeps a release public for about 60 days.  The release read is logged at
-        ``INFO``.
+        ``INFO``.  A pinned release is still read, file by file, while Overture's
+        STAC host fails; an unpinned call then raises ``OvertureError``.
 
     Returns
     -------
@@ -190,9 +191,8 @@ def fetch(
     ... )
     """
     validate_bbox(left, bottom, right, top)
-    # One query per tile covers every filter; a sorted list keys the cache in any order.
-    filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
     if source == "overturemaps":
+        filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
         overture_type = _overture_type(
             filters,
             release,
@@ -223,6 +223,8 @@ def fetch(
     if cache is not None:
         cache.mkdir(parents=True, exist_ok=True)
 
+    # One query per tile covers every filter; a sorted list keys the cache in any order.
+    filters = sorted({osm_filter} if isinstance(osm_filter, str) else set(osm_filter))
     tiles = subdivide_bbox(left, bottom, right, top) if filters else []
     queries = [
         build_overpass_query(

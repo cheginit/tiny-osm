@@ -13,12 +13,13 @@ import re
 from typing import Any
 
 try:
+    import pyarrow as pa
     import pyarrow.compute as pc
     import pyarrow.dataset as ds
     import pyarrow.fs as pafs
     import pyarrow.parquet as pq
     import shapely
-except ImportError as exc:  # pragma: no cover - the test environments install both
+except ImportError as exc:
     msg = 'source="overturemaps" needs pyarrow and shapely: pip install "tiny-osm[overturemaps]"'
     raise ImportError(msg) from exc
 
@@ -32,6 +33,8 @@ _INDEX_URL = "https://stac.overturemaps.org/{release}/collections.parquet"
 _RELEASES = "overturemaps-us-west-2/release"
 _THEMES = {"segment": "transportation", "water": "base"}
 _OSM_TYPES = {"n": "node", "w": "way", "r": "relation"}
+# tiny-osm's own properties; an OSM tag of one of these names is dropped.
+_RESERVED = {"osm_type", "osm_id", "overture_id"}
 # One clause of an Overpass tag filter: ["k"], [!"k"], ["k"="v"], ["k"!="v"], ["k"~"v"], ["k"!~"v"].
 _CLAUSE = re.compile(r'\[(!?)"([^"]+)"(?:(!?[=~])"([^"]*)")?\]')
 
@@ -64,13 +67,13 @@ def _gone(exc: Exception) -> bool:
 
 
 def _overlaps(bbox: Box) -> pc.Expression:
-    """Match rows whose ``bbox`` struct overlaps *bbox* (west, south, east, north)."""
+    """Match rows whose ``bbox`` struct overlaps or touches *bbox* (west, south, east, north)."""
     west, south, east, north = bbox
     return (
-        (pc.field("bbox", "xmin") < east)
-        & (pc.field("bbox", "xmax") > west)
-        & (pc.field("bbox", "ymin") < north)
-        & (pc.field("bbox", "ymax") > south)
+        (pc.field("bbox", "xmin") <= east)
+        & (pc.field("bbox", "xmax") >= west)
+        & (pc.field("bbox", "ymin") <= north)
+        & (pc.field("bbox", "ymax") >= south)
     )
 
 
@@ -78,58 +81,111 @@ def _filesystem() -> pafs.FileSystem:
     return pafs.S3FileSystem(anonymous=True, region="us-west-2")
 
 
-def _latest_release() -> str:
-    """Return the STAC catalog's latest release, else the newest release in the bucket."""
+def _latest_release() -> tuple[str, bool]:
+    """Return the latest release, and whether the STAC catalog named it.
+
+    Without the catalog, the newest release folder in the bucket, which may still be
+    uploading.
+    """
     try:
-        return str(json.loads(get(_CATALOG_URL))["latest"])
+        latest = json.loads(get(_CATALOG_URL))["latest"]
+        if not isinstance(latest, str) or not OVERTURE_RELEASE.fullmatch(latest):
+            msg = f"latest is not a release id: {latest!r}"
+            raise ValueError(msg)
     except Exception as exc:  # noqa: BLE001 - stac.overturemaps.org answered 429 on 2026-12-17
         logger.warning(f"Overture's STAC catalog failed ({_detail(exc)}); using the bucket's list")
+    else:
+        return latest, True
     names = [
         info.base_name
         for info in _filesystem().get_file_info(pafs.FileSelector(_RELEASES))
         if OVERTURE_RELEASE.fullmatch(info.base_name)
     ]
-    return max(names, key=lambda name: (name.partition(".")[0], int(name.partition(".")[2])))
+    newest = max(names, key=lambda name: (name.partition(".")[0], int(name.partition(".")[2])))
+    return newest, False
 
 
-def _files(overture_type: str, bbox: Box, release: str) -> str | list[str]:
+def _files(overture_type: str, bbox: Box, release: str, *, named: bool) -> str | list[str]:
     """Return the release's *overture_type* files that the STAC index places over *bbox*.
 
-    Without the index, return the type's folder, whose every file footer is then read:
-    about 10 s for road segments against 2 s.
+    Without the index, return the type's folder, whose every file footer is then read
+    (about 10 s for road segments against 2 s), when the catalog or the caller *named* the
+    release; a folder the catalog never named may be a partial upload.
     """
     try:
         index = pq.read_table(io.BytesIO(get(_INDEX_URL.format(release=release))))
+        rows = index.filter(
+            (pc.field("collection") == overture_type)
+            & (pc.field("type") == "Feature")
+            & _overlaps(bbox)
+        )
+        return [
+            assets["aws"]["alternate"]["s3"]["href"].removeprefix("s3://")
+            for assets in rows.column("assets").to_pylist()
+        ]
     except Exception as exc:
         if _gone(exc):
             raise
+        if not named:
+            msg = (
+                f"the STAC catalog and index both failed ({_detail(exc)}); "
+                "pass release= to read its files without them"
+            )
+            raise RuntimeError(msg) from exc
         logger.warning(f"Overture's STAC index failed ({_detail(exc)}); reading every file")
-        return f"{_RELEASES}/{release}/theme={_THEMES[overture_type]}/type={overture_type}"
-    rows = index.filter(
-        (pc.field("collection") == overture_type)
-        & (pc.field("type") == "Feature")
-        & _overlaps(bbox)
-    )
-    return [
-        assets["aws"]["alternate"]["s3"]["href"].removeprefix("s3://")
-        for assets in rows.column("assets").to_pylist()
-    ]
+    return f"{_RELEASES}/{release}/theme={_THEMES[overture_type]}/type={overture_type}"
 
 
 def _osm_ref(sources: list[dict[str, Any]] | None) -> dict[str, Any]:
     """Return ``osm_type`` and ``osm_id`` when one OSM element is the whole feature's source."""
-    records = {
-        str(s["record_id"]).partition("@")[0]
-        for s in sources or []
-        if s.get("dataset") == "OpenStreetMap" and not s.get("property")
-    }
-    if len(records) != 1:
+    whole = [s for s in sources or [] if not s.get("property")]
+    records = {str(s.get("record_id")).partition("@")[0] for s in whole}
+    if len(records) != 1 or any(s.get("dataset") != "OpenStreetMap" for s in whole):
         return {}
     (record,) = records
     kind = _OSM_TYPES.get(record[:1])
     if kind is None or not record[1:].isdigit():
         return {}
     return {"osm_type": kind, "osm_id": int(record[1:])}
+
+
+def _collection(
+    table: pa.Table,
+    overture_type: str,
+    tags_column: str,
+    osm_filters: list[str],
+    *,
+    bbox: Box,
+    include_nodes: bool,
+) -> dict[str, Any]:
+    """Build the FeatureCollection dict from the rows *table* read."""
+    geoms = shapely.from_wkb(table.column("geometry").to_numpy(zero_copy_only=False))
+    # The row bbox only overlaps the box; Overpass returns features that touch it.
+    keep = shapely.intersects(geoms, shapely.box(*bbox))
+    if not include_nodes:
+        keep &= shapely.get_dimensions(geoms) > 0
+    geoms = shapely.orient_polygons(geoms)  # RFC 7946: shells counterclockwise
+    ids = table.column("id").to_pylist()
+    sources = table.column("sources").to_pylist()
+    values = table.column(tags_column).to_pylist()
+
+    features: list[dict[str, Any]] = []
+    for i in keep.nonzero()[0]:
+        if overture_type == "segment":
+            tags = {"highway": values[i]}
+        else:
+            tags = {k: v for k, v in values[i] or [] if v is not None and k not in _RESERVED}
+            if not any(matches(f, tags) for f in osm_filters):
+                continue
+        features.append(
+            {
+                "type": "Feature",
+                "id": ids[i],
+                "geometry": geoms[i].__geo_interface__,
+                "properties": {**tags, **_osm_ref(sources[i]), "overture_id": ids[i]},
+            }
+        )
+    return {"type": "FeatureCollection", "features": features}
 
 
 def fetch(
@@ -150,48 +206,21 @@ def fetch(
     if overture_type == "segment":
         where &= pc.field("subtype") == "road"
     try:
-        release = release or _latest_release()
+        named = release is not None
+        if release is None:
+            release, named = _latest_release()
         logger.info(f"reading Overture Maps release {release}")
-        source = _files(overture_type, bbox, release)
-        table = (
-            ds.dataset(source, filesystem=_filesystem(), format="parquet").to_table(
-                filter=where, columns=["id", "sources", tags_column, "geometry"]
-            )
-            if source
-            else None
+        source = _files(overture_type, bbox, release, named=named)
+        if not source:
+            return {"type": "FeatureCollection", "features": []}
+        table = ds.dataset(source, filesystem=_filesystem(), format="parquet").to_table(
+            filter=where, columns=["id", "sources", tags_column, "geometry"]
+        )
+        return _collection(
+            table, overture_type, tags_column, osm_filters, bbox=bbox, include_nodes=include_nodes
         )
     except Exception as exc:
         msg = f"Overture Maps release {release or '(latest)'} could not be read: {_detail(exc)}"
         if _gone(exc):
             msg += "; Overture keeps a release public for about 60 days"
         raise OvertureError(msg) from exc
-    if table is None or table.num_rows == 0:
-        return {"type": "FeatureCollection", "features": []}
-
-    geoms = shapely.from_wkb(table.column("geometry").to_numpy(zero_copy_only=False))
-    # The row bbox only overlaps the box; Overpass returns features that touch it.
-    keep = shapely.intersects(geoms, shapely.box(*bbox))
-    if not include_nodes:
-        keep &= shapely.get_dimensions(geoms) > 0
-    geoms = shapely.orient_polygons(geoms)  # RFC 7946: shells counterclockwise
-    ids = table.column("id").to_pylist()
-    sources = table.column("sources").to_pylist()
-    values = table.column(tags_column).to_pylist()
-
-    features: list[dict[str, Any]] = []
-    for i in keep.nonzero()[0]:
-        if overture_type == "segment":
-            tags = {"highway": values[i]}
-        else:
-            tags = {k: v for k, v in values[i] or [] if v is not None}
-            if not any(matches(f, tags) for f in osm_filters):
-                continue
-        features.append(
-            {
-                "type": "Feature",
-                "id": ids[i],
-                "geometry": geoms[i].__geo_interface__,
-                "properties": {**tags, **_osm_ref(sources[i]), "overture_id": ids[i]},
-            }
-        )
-    return {"type": "FeatureCollection", "features": features}
