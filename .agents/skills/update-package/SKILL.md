@@ -1,9 +1,9 @@
 ---
 name: update-package
-description: Update this package's locked dependencies and pre-commit hooks, then land the change. `pixi update` refreshes pixi.lock, `pixi r pcupdate` moves the hook revisions, the full gate from AGENTS.md runs with the dependency audit and the network tests, findings the newer tools raise get fixed at their cause, and the change goes in through a PR merged once CI passes. Use when asked to update dependencies, refresh or bump the lock file, update the pre-commit hooks, or run /update-package.
+description: Update this package's locked dependencies, pre-commit hooks, and GitHub Actions versions, then land the change. `pixi update` refreshes pixi.lock, `pixi r pcupdate` moves the hook revisions, outdated action pins in the workflows get bumped, the full gate from AGENTS.md runs with the dependency audit and the network tests, findings the newer tools raise get fixed at their cause, and the change goes in through a PR merged once CI passes. Use when asked to update dependencies, refresh or bump the lock file, update the pre-commit hooks, bump the CI actions, or run /update-package.
 ---
 
-# Update dependencies and hooks
+# Update dependencies, hooks, and CI actions
 
 Asking for this skill is the go-ahead to push the branch, open the PR, and merge it once
 CI passes, for a contributor allowed to merge; anyone else stops at the open PR and asks
@@ -42,7 +42,41 @@ the change count on stderr; a report with no changes prints `0 package changes`.
 with the same version on both sides is a build-string change. The hook log names each
 hook that moved (`updating v0.16.10 -> v0.17.1`). Mark the changes to the runtime
 dependencies, `[project] dependencies` in `pyproject.toml` (`httpx2`), since reviewers
-read those first. When neither `pixi.lock` nor `.pre-commit-config.yaml` changed, report
+read those first.
+
+Then compare every action pin under `.github` with its latest release:
+
+```bash
+grep -rhoE 'uses: +[^ @]+/[^ @]+@[^ ]+( +# *[^ ]+)?' .github | sed -E 's/uses: +//; s/ +# */ /' |
+  sort -u | while read -r pin have; do
+    repo=$(cut -d@ -f1 <<< "$pin" | cut -d/ -f1,2)
+    tag=$(gh release view -R "$repo" --json tagName --jq .tagName) || { echo "NO RELEASE $pin"; continue; }
+    read -r type new <<< "$(gh api "repos/$repo/git/ref/tags/$tag" --jq '.object | "\(.type) \(.sha)"')"
+    [ "$type" = tag ] && new=$(gh api "repos/$repo/git/tags/$new" --jq .object.sha)
+    [[ $new =~ ^[0-9a-f]{40}$ ]] || { echo "UNRESOLVED $pin $tag"; continue; }
+    [ "${pin#*@}" = "$new" ] && state=current || state=BUMP
+    echo "$state $repo $have -> $tag $new"
+  done
+```
+
+It prints one line per distinct pin, with the tag's commit SHA. Look up a `NO RELEASE`
+or `UNRESOLVED` pin by hand.
+
+- Bump each `BUMP` line in every workflow that uses it, the SHA and the version comment
+    together. Skip a line whose latest release is older than the pin, such as a patch to
+    an earlier major. Bump `upload-artifact` and `download-artifact` together.
+- Read the release notes first (`gh release view <tag> -R <repo>`). A renamed or removed
+    input that a workflow sets changes in the same commit.
+- Move `pixi-version` in every workflow to at least the pixi that wrote the lock
+    (`pixi --version`), since Dependabot does not bump it.
+- Name what the PR's own checks leave unrun: `release.yml` runs on version tags,
+    `network.yml` weekly or by hand, and the docs `deploy` job on `main`. The
+    `no changelog` label also skips the `News fragment` job, the one place a PR runs
+    `setup-uv`.
+- List the open Dependabot PRs the bump replaces (`gh pr list --author app/dependabot`);
+    Dependabot closes them after the merge.
+
+When `pixi.lock`, `.pre-commit-config.yaml`, and the workflows are all unchanged, report
 that, delete the branch, and stop.
 
 ## 3. Gate
@@ -81,6 +115,7 @@ the gate and `&&`:
 
 1. `chore: update pixi.lock`, the body giving the change count and the runtime changes;
 1. `chore: update pre-commit hooks`, the body naming each hook's new revision;
+1. `ci: bump <actions>`, the body naming each action's and pixi's new version;
 1. a formatter rewrite from the new hooks: `style: apply <tool> <version> formatting`;
 1. each fix, as `fix:` or `refactor:`, naming what the new version changed.
 
@@ -89,9 +124,9 @@ Check each with `git show --stat HEAD` before making the next.
 ## 6. Pull request and merge
 
 Push the branch and open the PR from `.github/pull_request_template.md`: the runtime
-changes, the hook revisions, the full table in a collapsed `<details>` block, and the
-gate results, network tests and audit included. With no issue to close, say so on the
-body's first line in place of `Closes #`.
+changes, the hook revisions, the action versions, the full table in a collapsed
+`<details>` block, and the gate results, network tests and audit included. With no issue
+to close, say so on the body's first line in place of `Closes #`.
 
 Wait for CI without a polling loop where your agent's environment forbids one; in a
 plain terminal, `gh pr checks <n> --watch --fail-fast` blocks until the checks finish.
@@ -116,7 +151,8 @@ branch. Report the PR, the merged commit, and the notable changes in a few lines
 
 ## Pre-flight before the merge
 
-Answer in writing: the branch holds only the update and its fixes; every gate step
-passed on the final tree, the docs build and the audit included; the network tests ran
-if a runtime dependency moved; no finding was silenced; the runtime changes are named in
-the PR; every required check passed and the PR is CLEAN.
+Answer in writing: the branch holds only the update and its fixes; every action pin
+printed `current` on the final tree or has a stated reason; every gate step passed on
+the final tree, the docs build and the audit included; the network tests ran if a
+runtime dependency moved; no finding was silenced; the runtime changes are named in the
+PR; every required check passed and the PR is CLEAN.
