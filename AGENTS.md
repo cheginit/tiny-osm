@@ -37,6 +37,8 @@ One-line summaries of the decisions any code change can break. The IDs point int
     the standard library's `json` otherwise (D-01). The `overturemaps` extra adds
     pyarrow and shapely, which only `src/tiny_osm/_overture.py` imports (D-18).
 - `src/tiny_osm/_transport.py` is the only module that imports `httpx2` (D-11).
+- `fetch()` rounds the bounding box to 6 decimals, and the edges between tiles are
+    rounded too (D-04, D-12).
 - An invalid bounding box, `servers` list, or `date` raises `ValidationError`, a
     `ValueError`, before any request (D-12, D-15).
 - The API is blocking, and requests go out one at a time (D-02).

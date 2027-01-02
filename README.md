@@ -106,6 +106,8 @@ other points of interest are mapped.
 
 ### What it handles
 
+- Rounds the bounding box, in degrees of longitude and latitude, to 6 decimals (about
+    0.1 m).
 - Splits a bounding box over 2,500 km² into tiles and deduplicates the elements that
     come back from more than one tile.
 - Tries the next Overpass mirror when one is busy or down, refuses the query, or answers

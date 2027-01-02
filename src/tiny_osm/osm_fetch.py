@@ -113,7 +113,8 @@ def fetch(
     Parameters
     ----------
     left, bottom, right, top : float
-        Bounding box coordinates in WGS84 (EPSG:4326).
+        Bounding box edges as longitudes and latitudes in degrees, WGS84
+        (EPSG:4326), rounded to 6 decimals (about 0.1 m).
     osm_filter : str or sequence of str
         Overpass QL tag-filter string(s) selecting which features to fetch.
         Use a member of :class:`OSMFilters` for the built-in presets
@@ -211,6 +212,8 @@ def fetch(
     ...     -97.75, 30.25, -97.70, 30.30, osm_filter='["amenity"="restaurant"]', include_nodes=True
     ... )
     """
+    # float() first: a rounded numpy.float32 still prints as a long float in the query.
+    left, bottom, right, top = (round(float(v), 6) for v in (left, bottom, right, top))
     validate_bbox(left, bottom, right, top)
     if source == "overturemaps":
         overture_type, filters = _overture_args(

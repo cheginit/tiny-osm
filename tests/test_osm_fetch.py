@@ -9,6 +9,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs
 
 import httpx2
+import numpy as np
 import pytest
 
 import tiny_osm
@@ -27,6 +28,43 @@ class TestQueryOsmByBbox:
     def test_invalid_bbox_bottom_ge_top_raises(self):
         with pytest.raises(tiny_osm.ValidationError, match="bottom"):
             tiny_osm.fetch(-97.75, 30.30, -97.70, 30.25, tiny_osm.OSMFilters.HIGHWAY)
+
+    @pytest.mark.parametrize(
+        ("kind", "sent"),
+        [
+            (float, "30.25,-97.7431,30.3,-97.701234"),
+            (np.float32, "30.25,-97.743103,30.299999,-97.701233"),
+        ],
+    )
+    def test_bbox_is_rounded_to_six_decimals(self, kind, sent):
+        bbox = [kind(v) for v in (-97.74310000012345, 30.25, -97.70123449999999, 30.3)]
+        queries: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            queries.append(parse_qs(req.content.decode())["data"][0])
+            return httpx2.Response(200, json={"elements": []})
+
+        client = httpx2.Client(transport=httpx2.MockTransport(handler))
+        with patch.dict("tiny_osm._transport._CLIENTS", {_MIRROR: client}):
+            tiny_osm.fetch(*bbox, '["highway"]', servers=[_MIRROR])
+        assert len(queries) == 1
+        assert f'way["highway"]({sent});' in queries[0]
+
+    def test_overture_gets_the_rounded_bbox(self):
+        with patch("tiny_osm._overture.fetch") as overture:
+            tiny_osm.fetch(
+                -97.74310000012345,
+                30.25,
+                -97.7,
+                30.3,
+                tiny_osm.OSMFilters.HIGHWAY,
+                source="overturemaps",
+            )
+        assert overture.call_args.args[0] == (-97.7431, 30.25, -97.7, 30.3)
+
+    def test_box_that_rounds_to_nothing_raises(self):
+        with pytest.raises(tiny_osm.ValidationError, match="left"):
+            tiny_osm.fetch(-97.7500001, 30.25, -97.7499999, 30.30, tiny_osm.OSMFilters.HIGHWAY)
 
     @pytest.mark.network
     def test_fetch_streets(self, osm_streets_result):
