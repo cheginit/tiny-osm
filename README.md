@@ -182,14 +182,18 @@ ponds = tiny_osm.fetch(
 - Overture keeps a release public for about 60 days. After that a pinned release raises
     `tiny_osm.OvertureError`. `tiny_osm.configure_logger(level="INFO")` shows which
     release each call read.
-- Overture's STAC host answered HTTP 429 for over a minute on 2026-12-17. When its
+- Overture's STAC host answered HTTP 429 for over a minute on 2026-12-17, and its file
+    indexes answered 410 on 2027-01-02 for releases still in the bucket. When its
     catalog fails, `fetch` takes the newest release folder in Overture's S3 bucket and
     reads it through the release's file index. When the file index fails for a release
     the catalog or `release` named, `fetch` reads every file of the layer, about 10 s
-    for roads. When both fail, it raises `tiny_osm.OvertureError`, since an unannounced
-    folder may still be uploading. A process reads each release's index once, so after
-    its first call it survives an outage too; pin `release` for calls that must survive
-    one from the start.
+    for roads. Overture may be deleting a release of 60 days or more, so such a release
+    raises `tiny_osm.OvertureError` when its index fails. After an index answer of 404
+    or 410 the catalog must also list the release. When the catalog and the index both
+    fail for a call without `release`, it raises `tiny_osm.OvertureError`, since an
+    unannounced folder may still be uploading. A process reads each release's index
+    once, so a later call for that release survives an index outage. A call that pins
+    `release` needs the catalog only after an index answer of 404 or 410.
 - Overture splits and joins OSM ways at road connectors. A feature has `osm_type` and
     `osm_id` only when Overture lists one OSM element as the source of the whole
     feature, so a segment built from several ways has neither; every feature has

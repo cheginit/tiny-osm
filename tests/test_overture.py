@@ -10,9 +10,10 @@ import io
 import json
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx2
 import pyarrow as pa
@@ -216,14 +217,28 @@ def _parquet(table: pa.Table) -> bytes:
     return sink.getvalue()
 
 
+def _catalog(*releases: str) -> bytes:
+    """Return a STAC catalog that lists *releases*, the last one as the latest."""
+    links = [{"rel": "root", "href": f"{STAC}/catalog.json"}]
+    links += [{"rel": "child", "href": f"{STAC}/{r}/catalog.json"} for r in releases]
+    return json.dumps({"links": links, "latest": releases[-1]}).encode()
+
+
+def _set_clock(monkeypatch: pytest.MonkeyPatch, *day: int) -> None:
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(*day, tzinfo=UTC)
+    monkeypatch.setattr(_overture, "datetime", clock)
+
+
 @pytest.fixture
 def stac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Two releases in a local bucket, and a mock STAC host whose answers a test can change.
 
+    The clock reads 2027-01-02, when both releases are under 60 days old.
     Each release's index also lists a file far from the box and a collection row, neither
     of which exists, so a read that skipped the index's filters would fail.
     """
-    answers: dict[str, Any] = {"/catalog.json": json.dumps({"latest": LATEST}).encode()}
+    answers: dict[str, Any] = {"/catalog.json": _catalog(OLDER, LATEST)}
     far = {"xmin": 10.0, "ymin": 10.0, "xmax": 11.0, "ymax": 11.0}
     near = {"xmin": -89.0, "ymin": 41.0, "xmax": -87.0, "ymax": 42.0}
     for release, highway in ((LATEST, "residential"), (OLDER, "tertiary")):
@@ -259,6 +274,7 @@ def stac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(_transport, "_CLIENTS", {_transport._server(STAC): client})
     bucket = pafs.SubTreeFileSystem(str(tmp_path), pafs.LocalFileSystem())
     monkeypatch.setattr(_overture, "_filesystem", lambda: bucket)
+    _set_clock(monkeypatch, 2027, 1, 2)
     _overture._index.cache_clear()
     return {"answers": answers, "requests": requests}
 
@@ -504,11 +520,80 @@ def test_bucket_is_read_anonymously_in_its_region() -> None:
 
 
 @pytest.mark.parametrize("status", [404, 410])
-def test_release_gone_raises(stac: dict[str, Any], status: int) -> None:
-    stac["answers"][f"/{OLDER}/collections.parquet"] = status
+@pytest.mark.parametrize("release", [None, OLDER])
+def test_index_gone_reads_the_folder_of_a_listed_release(
+    stac: dict[str, Any], release: str | None, status: int
+) -> None:
+    expected = _fetch(OSMFilters.HIGHWAY, release=release)
+    _overture._index.cache_clear()
+    stac["answers"][f"/{release or LATEST}/collections.parquet"] = status
+    stac["requests"].clear()
 
-    with pytest.raises(tiny_osm.OvertureError, match=f"{OLDER}.*{status}.*60 days"):
+    with patch("tiny_osm._overture.logger") as log:
+        assert _fetch(OSMFilters.HIGHWAY, release=release) == expected
+
+    assert stac["requests"].count("/catalog.json") == 1
+    log.warning.assert_called_once()
+    assert str(status) in log.warning.call_args.args[0]
+
+
+@pytest.mark.parametrize(
+    "catalog",
+    [
+        _catalog(LATEST),
+        _catalog(OLDER, LATEST).replace(b"child", b"related"),
+        429,
+        b"{}",
+    ],
+)
+def test_index_gone_raises_unless_the_catalog_lists_the_release(
+    stac: dict[str, Any], catalog: int | bytes
+) -> None:
+    # The bucket still has files of it, which may be a partial upload.
+    stac["answers"]["/catalog.json"] = catalog
+    stac["answers"][f"/{OLDER}/collections.parquet"] = 410
+
+    with pytest.raises(tiny_osm.OvertureError, match=f"{OLDER}.*410.*60 days"):
         _fetch(OSMFilters.HIGHWAY, release=OLDER)
+
+
+@pytest.mark.parametrize("age", [59, 60])
+@pytest.mark.parametrize("index", [410, 429, 503, b"not parquet"])
+@pytest.mark.parametrize("release", [None, OLDER])
+def test_index_failure_raises_from_60_days_on(
+    stac: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    release: str | None,
+    index: int | bytes,
+    age: int,
+) -> None:
+    # The catalog lists a release until its last file is deleted.
+    _set_clock(monkeypatch, 2027, 1, age - 43)  # OLDER is from 2026-11-18
+    stac["answers"]["/catalog.json"] = _catalog(OLDER)
+    stac["answers"][f"/{OLDER}/collections.parquet"] = index
+
+    if age == 60:
+        with pytest.raises(tiny_osm.OvertureError, match=f"{OLDER}.*index failed.*60 days"):
+            _fetch(OSMFilters.HIGHWAY, release=release)
+    else:
+        assert _fetch(OSMFilters.HIGHWAY, release=release)["features"]
+
+
+def test_index_gone_and_folder_missing_raises(stac: dict[str, Any]) -> None:
+    stac["answers"]["/catalog.json"] = _catalog("2026-12-01.0", LATEST)
+    stac["answers"]["/2026-12-01.0/collections.parquet"] = 410
+
+    with pytest.raises(tiny_osm.OvertureError, match=r"2026-12-01\.0/.*type=segment.*60 days"):
+        _fetch(OSMFilters.HIGHWAY, release="2026-12-01.0")
+
+
+def test_catalog_failure_and_index_gone_raises(stac: dict[str, Any]) -> None:
+    # The newest folder in the bucket may be a release still uploading.
+    stac["answers"]["/catalog.json"] = 429
+    stac["answers"][f"/{LATEST}/collections.parquet"] = 410
+
+    with pytest.raises(tiny_osm.OvertureError, match=f"{LATEST}.*410"):
+        _fetch(OSMFilters.HIGHWAY)
 
 
 def test_release_missing_from_the_bucket_raises(stac: dict[str, Any]) -> None:
