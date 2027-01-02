@@ -1,6 +1,6 @@
 ---
 name: live-api
-description: Use before sending any request to a live Overpass API server, including running network-marked tests, running the example notebooks, probing a mirror's status or error pages, and writing up server behavior findings. Covers request etiquette, ban avoidance, and what evidence to keep.
+description: Use before sending any request to a live Overpass API server or to Overture's hosts, including running network-marked tests, running the example notebooks, probing a mirror's status or error pages, and writing up server behavior findings. Covers request etiquette, ban avoidance, and what evidence to keep.
 ---
 
 # Working against the live Overpass servers
@@ -47,6 +47,14 @@ the machine.
 - `pixi r nb-run` executes the example notebooks against the live servers.
 - To test against one server, set `TINY_OSM_SERVERS` to its interpreter URL for that run
     (D-05).
+
+## Overture's hosts
+
+`source="overturemaps"` reads `stac.overturemaps.org` and Overture's public S3 bucket.
+On 2026-12-17 the STAC host answered catalog and index requests from one IP with 429,
+without Retry-After, for over a minute (D-18). Run live Overture checks one at a time,
+and stop for a few minutes after a 429. No network-marked test reads Overture; the
+`docs/examples/overture.py` notebook does.
 
 ## Writing up findings
 
