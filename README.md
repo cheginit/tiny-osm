@@ -18,7 +18,7 @@ minimal footprint.
 [OSMnx](https://github.com/gboeing/osmnx) is the go-to tool for working with
 OpenStreetMap data in Python. It handles street-network analysis, building footprints,
 amenity lookups, graph-theoretic routing, and more. But it pulls in `geopandas`,
-`shapely`, and `networkx`, a heavy dependency stack, that can be slow to install in
+`shapely`, and `networkx`, a heavy dependency stack that can be slow to install in
 constrained environments like AWS Lambda, minimal Docker images, or CI runners.
 
 `tiny-osm` exists for the narrower case where you just need **OSM features as clean
@@ -159,6 +159,12 @@ to 39 s per Overpass query. It needs the `overturemaps` extra, which adds `pyarr
 
 ```console
 pip install "tiny-osm[overturemaps]"
+```
+
+The conda-forge package has no extras, so add the two packages yourself:
+
+```console
+pixi add tiny-osm pyarrow "shapely>=2.1"
 ```
 
 ```python
