@@ -11,6 +11,7 @@ import functools
 import io
 import json
 import re
+from datetime import UTC, date, datetime
 from typing import Any
 
 try:
@@ -31,8 +32,10 @@ from tiny_osm._transport import get
 from tiny_osm.exceptions import OvertureError
 
 _CATALOG_URL = "https://stac.overturemaps.org/catalog.json"
+_RELEASE_URL = "https://stac.overturemaps.org/{release}/catalog.json"
 _INDEX_URL = "https://stac.overturemaps.org/{release}/collections.parquet"
 _RELEASES = "overturemaps-us-west-2/release"
+_RETENTION = 60  # days from a release's date until S3 starts deleting its files
 _THEMES = {"segment": "transportation", "water": "base"}
 _OSM_TYPES = {"n": "node", "w": "way", "r": "relation"}
 # tiny-osm's own properties; an OSM tag of one of these names is dropped.
@@ -63,9 +66,10 @@ def _detail(exc: Exception) -> str:
 
 
 def _gone(exc: Exception) -> bool:
-    """Whether *exc* says the release is no longer public.
+    """Whether *exc* is the failure an expired release gives.
 
-    An index answer of 404 or 410, or a missing release folder, says so.
+    That is an index answer of 404 or 410, or a missing file or folder in the bucket.
+    The index can answer so for a release still in the bucket.
     """
     status = getattr(getattr(exc, "response", None), "status_code", None)
     return status in {404, 410} or isinstance(exc, FileNotFoundError)
@@ -110,18 +114,42 @@ def _latest_release() -> tuple[str, bool]:
     return newest, False
 
 
+def _listed(release: str) -> bool:
+    """Whether the STAC catalog lists *release*; one it does not list may still be uploading."""
+    try:
+        links = json.loads(get(_CATALOG_URL))["links"]
+        children = [link["href"] for link in links if link["rel"] == "child"]
+    except Exception as exc:  # noqa: BLE001 - without the catalog, nothing vouches for the folder
+        logger.warning(f"Overture's STAC catalog failed ({_detail(exc)})")
+        return False
+    return _RELEASE_URL.format(release=release) in children
+
+
+def _recent(release: str) -> bool:
+    """Whether *release* is too young for S3 to be deleting its files.
+
+    The catalog lists a release until its last file is deleted, so only the age tells.
+    """
+    age = datetime.now(UTC).date() - date.fromisoformat(release.partition(".")[0])
+    return age.days < _RETENTION
+
+
 @functools.lru_cache(maxsize=8)
 def _index(release: str) -> pa.Table:
     """Return the release's STAC file index, read once per process since it never changes."""
     return pq.read_table(io.BytesIO(get(_INDEX_URL.format(release=release))))
 
 
-def _files(overture_type: str, bbox: Box, release: str, *, named: bool) -> str | list[str]:
+def _files(
+    overture_type: str, bbox: Box, release: str, *, pinned: bool, named: bool
+) -> str | list[str]:
     """Return the release's *overture_type* files that the STAC index places over *bbox*.
 
     Without the index, return the type's folder, whose every file footer is then read
-    (about 10 s for road segments against 2 s), when the catalog or the caller *named* the
-    release; a folder the catalog never named may be a partial upload.
+    (about 10 s for road segments against 2 s), when the caller *pinned* the release or the
+    catalog *named* it the latest; any other folder may be a partial upload. After an index
+    answer of 404 or 410 the catalog must list a pinned release. A release that is no longer
+    :func:`_recent` raises, since its folder may be partly deleted.
     """
     try:
         of_type = _index(release).filter(
@@ -136,12 +164,18 @@ def _files(overture_type: str, bbox: Box, release: str, *, named: bool) -> str |
             for assets in rows.column("assets").to_pylist()
         ]
     except Exception as exc:
-        if _gone(exc):
+        if _gone(exc) and not (named or (pinned and _listed(release))):
             raise
-        if not named:
+        if not (pinned or named):
             msg = (
                 f"the STAC catalog and index both failed ({_detail(exc)}); "
                 "pass release= to read its files without them"
+            )
+            raise RuntimeError(msg) from exc
+        if not _recent(release):
+            msg = (
+                f"the STAC index failed ({_detail(exc)}), and S3 may be deleting the files; "
+                "Overture keeps a release public for about 60 days"
             )
             raise RuntimeError(msg) from exc
         logger.warning(f"Overture's STAC index failed ({_detail(exc)}); reading every file")
@@ -218,11 +252,11 @@ def fetch(
     if overture_type == "segment":
         where &= pc.field("subtype") == "road"
     try:
-        named = release is not None
+        pinned, named = release is not None, False
         if release is None:
             release, named = _latest_release()
         logger.info(f"reading Overture Maps release {release}")
-        source = _files(overture_type, bbox, release, named=named)
+        source = _files(overture_type, bbox, release, pinned=pinned, named=named)
         if not source:
             return {"type": "FeatureCollection", "features": []}
         table = ds.dataset(source, filesystem=_filesystem(), format="parquet").to_table(

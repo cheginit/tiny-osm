@@ -168,7 +168,9 @@ def fetch(
         ``INFO``.  While Overture's STAC catalog and file index both fail, a
         pinned release is still read, file by file, and an unpinned call raises
         ``OvertureError`` unless an earlier call in the process read the newest
-        release's index.
+        release's index.  Without the index, a release of 60 days or more raises,
+        and after an index answer of 404 or 410 so does one the catalog does not
+        list.
 
     Returns
     -------
