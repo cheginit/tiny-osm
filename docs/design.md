@@ -238,8 +238,10 @@ GeoParquet release (D-18).
     estimate that takes the box's width at its latitude nearest the equator, so no tile
     exceeds the cap) splits into a grid of the fewest tiles under the cap, the squarest
     on a tie, that ends on the box's own edges: a box 2.5 times the cap takes 3 tiles.
-    Each tile is one query, the union of the tag filters given, and the answers merge
-    and deduplicate by `(type, id)` before assembly.
+    The edges between tiles are rounded to 6 decimals, like the box itself (D-12), which
+    can put a tile about a millionth over the cap. Each tile is one query, the union of
+    the tag filters given, and the answers merge and deduplicate by `(type, id)` before
+    assembly.
 - **Why:** Large Overpass queries hit the server's memory and time limits; a way that
     crosses a tile edge comes back from both tiles. On 2026-12-14 overpass-api.de spent
     32 to 39 s on each query whatever its size, so a tile sends one query for all its
@@ -341,14 +343,17 @@ GeoParquet release (D-18).
 
 ### D-12: `ValidationError` for bad arguments
 
-- **Status:** accepted, 2026-12-10.
+- **Status:** accepted, 2026-12-10; rounding added 2027-01-02.
 - **Decision:** An invalid bounding box, an empty `servers` list, or a server that is
     not an http or https URL raises `tiny_osm.ValidationError`, a `ValueError` subclass,
     before any request goes out. A bounding box is invalid when a value is not finite, a
     longitude lies outside [-180, 180] or a latitude outside [-90, 90], or left is not
-    below right or bottom not below top.
+    below right or bottom not below top. `fetch` takes degrees of longitude and latitude
+    and rounds them to 6 decimals before this check, for both sources.
 - **Why:** Callers can tell their own mistake from a server failure (`OverpassError`),
-    and code that catches `ValueError` keeps working.
+    and code that catches `ValueError` keeps working. Six decimals are about 0.1 m, so
+    the digits past them are float noise, which would give one box several query texts
+    and cache entries (D-16).
 
 ### D-13: A JSON error answer is a mirror failure
 
@@ -407,7 +412,8 @@ GeoParquet release (D-18).
     0.2.0. An unreadable file, or one that a mirror's answer would fail as an error
     (D-13), is logged and fetched again. Entries never expire. A change to the query
     text, such as one query per tile and lean way output (D-04, D-17), misses every
-    entry written before it once. Without either setting nothing is cached.
+    entry written before it once; rounding the box (D-12) misses only the entries whose
+    query it changed. Without either setting nothing is cached.
 - **Why:** Reruns in CI, notebooks, and Lambda repeat the same queries, and every repeat
     spends a slot on a shared server (D-07). The query text holds the bounding box,
     filter, node choice, and date. The servers belong in the key because a regional

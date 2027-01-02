@@ -81,6 +81,7 @@ class TestSubdivideBbox:
         ys = [*bottoms, max(t[3] for t in tiles)]
         grid = {(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(nx) for j in range(ny)}
         assert set(tiles) == grid
+        assert all(edge == round(edge, 6) for tile in tiles for edge in tile)
 
     @pytest.mark.parametrize(
         ("share", "count"), [(1.0004, 2), (2.5, 3), (3, 3), (4.0004, 5), (9.5, 10), (16, 16)]

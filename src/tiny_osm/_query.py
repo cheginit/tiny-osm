@@ -54,7 +54,10 @@ def _bbox_size_m(left: float, bottom: float, right: float, top: float) -> tuple[
 def subdivide_bbox(
     left: float, bottom: float, right: float, top: float
 ) -> list[tuple[float, float, float, float]]:
-    """Split bbox into the fewest tiles of at most _MAX_QUERY_AREA_M2, the squarest on a tie."""
+    """Split bbox into the fewest tiles of at most _MAX_QUERY_AREA_M2, the squarest on a tie.
+
+    The edges between tiles are rounded to 6 decimals.
+    """
     width, height = _bbox_size_m(left, bottom, right, top)
     area = width * height
     if area <= _MAX_QUERY_AREA_M2:
@@ -70,8 +73,8 @@ def subdivide_bbox(
     assert best is not None  # noqa: S101 - the loop runs at least once
     _, _, nx, ny = best
     # The last edge is the bbox's own, so float steps cannot overshoot it (past 180).
-    xs = [left + i * (right - left) / nx for i in range(nx)] + [right]
-    ys = [bottom + j * (top - bottom) / ny for j in range(ny)] + [top]
+    xs = [left, *(round(left + i * (right - left) / nx, 6) for i in range(1, nx)), right]
+    ys = [bottom, *(round(bottom + j * (top - bottom) / ny, 6) for j in range(1, ny)), top]
     return [(xs[i], ys[j], xs[i + 1], ys[j + 1]) for i in range(nx) for j in range(ny)]
 
 
