@@ -27,7 +27,7 @@
 # | `OSMFilters.WATER_BODY` | Water bodies: ponds, lakes, reservoirs, detention/retention basins |
 # | any string | Raw Overpass QL tag-filter (e.g. `'["leisure"="park"]'`); add `include_nodes=True` for point features |
 #
-# The return value is a **GeoJSON `FeatureCollection` dict** — standards-compliant
+# The return value is a **GeoJSON `FeatureCollection` dict**, standards-compliant
 # and directly consumable by any geospatial library.  Each feature carries the
 # OSM tags in its `properties` alongside `osm_type` and `osm_id`, so you can
 # filter and style without extra bookkeeping.

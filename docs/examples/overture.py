@@ -165,10 +165,13 @@ except tiny_osm.OvertureError as exc:
 
 # %% [markdown]
 # `fetch` finds a release and its files through Overture's STAC catalog and file index,
-# and reads each release's index once per process. When the STAC host fails, a pinned
-# call reads the release's files from Overture's S3 bucket directly. An unpinned call
-# raises `OvertureError` while the host is down, unless an earlier call in the process
-# read the newest release's index, so pin `release` where a call must survive an outage.
+# and reads each release's index once per process. When the index fails, `fetch`
+# reads every file of the layer from Overture's S3 bucket, about 10 s for streets, if
+# the release is under 60 days old. After an index answer of 404 or 410 the catalog must
+# also list the release. When the catalog and the index both fail, an unpinned call
+# raises `OvertureError`, unless an earlier call in the process read the newest
+# release's index, and a pinned one still reads the files unless the index answered 404
+# or 410.
 #
 # Only the three presets work with this source. Another filter, or an Overpass-only
 # argument (`servers`, `include_node_ids`, `date`, `cache_dir`), raises
