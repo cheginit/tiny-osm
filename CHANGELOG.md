@@ -6,6 +6,31 @@ news fragments that pull requests add to `changes/`. This project follows
 
 <!-- towncrier release notes start -->
 
+## v0.5.0 (2027-01-02)
+
+This release reads Overture Maps again while Overture's file index answers 404 or 410,
+and rounds every bounding box to 6 decimals (about 0.1 m). Without a working index, an
+Overture release of 60 days or more now raises `tiny_osm.OvertureError`, and a box
+thinner than the rounding raises `tiny_osm.ValidationError`. With `cache_dir` set, a box
+passed with more than 6 decimals, or one over 2,500 km², may fetch its answer once more.
+
+### New Features
+
+- `fetch()` rounds the bounding box to 6 decimals (about 0.1 m), so a box passed with
+    float noise, such as `-97.74310000012345` or a `numpy.float32`, sends the same query
+    as the rounded box and shares its cache entry. The edges between the tiles of a
+    large box are rounded too. A cached answer is fetched again only where the rounding
+    changes its query ([#34](https://github.com/cheginit/tiny-osm/pull/34)).
+
+### Bug Fixes
+
+- `fetch(..., source="overturemaps")` reads the release's files from Overture's S3
+    bucket when Overture's file index answers 404 or 410, as it did on 2027-01-02 for
+    every public release, if the catalog lists the release. It raised
+    `tiny_osm.OvertureError` before. When the index fails in any way, a release of 60
+    days or more now raises `tiny_osm.OvertureError`, since Overture may be deleting its
+    files ([#35](https://github.com/cheginit/tiny-osm/pull/35)).
+
 ## v0.4.0 (2026-12-17)
 
 This release adds Overture Maps as a second source for the street, waterway, and
