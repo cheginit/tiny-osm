@@ -253,7 +253,7 @@ GeoParquet release (D-18).
 - **Decision:** `fetch(..., servers=[...])` names the Overpass interpreter URLs to try
     in order. Without it, the comma-separated `TINY_OSM_SERVERS` environment variable
     applies, and without that, overpass-api.de then VK Maps (maps.mail.ru). An empty
-    list raises `ValueError`.
+    list raises `ValidationError` (D-12).
 - **Why:** On 2026-12-10 both defaults failed (overpass-api.de at capacity,
     overpass.private.coffee with its database down) while VK Maps (maps.mail.ru) and the
     North America server at ovp.dresel.systems answered, and callers had no way to

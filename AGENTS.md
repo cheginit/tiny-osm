@@ -9,8 +9,9 @@ project follows the
 
 `tiny-osm` fetches OpenStreetMap features for a bounding box from the Overpass API and
 returns a GeoJSON `FeatureCollection` dict; with `source="overturemaps"` it reads the
-presets from Overture Maps' GeoParquet release. Its one public function is `fetch()`,
-with presets in `OSMFilters`; `README.md` shows the usage.
+presets from Overture Maps' GeoParquet release. Its main function is `fetch()`, with
+presets in `OSMFilters`, and `configure_logger()` sets its logging; `README.md` shows
+the usage.
 
 The Overpass servers are shared community services that ban IPs and user agents that
 overload them. Before any request to a live server, read
@@ -191,7 +192,9 @@ recorded.
     and deletes the fragments. The release workflow publishes that section as the GitHub
     release notes (`scripts/release_notes.py`).
 - `pixi r release v<version> [notes-file]` tags a commit already on `origin/main` and
-    pushes that tag, which publishes to PyPI. Run it only when a maintainer asks.
+    pushes that tag, which publishes to PyPI. A pre-release tag (`v1.2.0rc1`) has no
+    changelog section, so its GitHub release notes are the tag message, which the notes
+    file sets. Run it only when a maintainer asks.
 
 ## Writing style
 
