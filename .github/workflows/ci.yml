@@ -31,13 +31,13 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         fetch-depth: 0  # hatch-vcs reads tags for the version
-    - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e  # v0.11.3
+    - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa  # v0.11.4
       with:
-        pixi-version: v0.86.0  # Dependabot does not bump this
+        pixi-version: v0.87.0  # Dependabot does not bump this
         environments: ${{ matrix.environment }}
     # `test` excludes the network marker, so CI never touches the Overpass servers.
     - run: pixi run -e ${{ matrix.environment }} test
-    - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
+    - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32  # v7.2.0
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         slug: ${{ github.event.repository.owner.login }}/${{ github.event.repository.name }}
@@ -54,9 +54,9 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         fetch-depth: 0  # hatch-vcs reads tags for the version
-    - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e  # v0.11.3
+    - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa  # v0.11.4
       with:
-        pixi-version: v0.86.0  # Dependabot does not bump this
+        pixi-version: v0.87.0  # Dependabot does not bump this
         environments: dev
 
   typecheck:
@@ -65,9 +65,9 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         fetch-depth: 0
-    - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e  # v0.11.3
+    - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa  # v0.11.4
       with:
-        pixi-version: v0.86.0  # Dependabot does not bump this
+        pixi-version: v0.87.0  # Dependabot does not bump this
         environments: typecheck
     - run: pixi run typecheck
 
@@ -75,9 +75,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-    - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e  # v0.11.3
+    - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa  # v0.11.4
       with:
-        pixi-version: v0.86.0  # Dependabot does not bump this
+        pixi-version: v0.87.0  # Dependabot does not bump this
         environments: lint
     - run: pixi run lint
     # Needs network: resolves the runtime dependencies from PyPI and checks their advisories.
