@@ -2,14 +2,14 @@
 
 Serve a store of answers, recorded or not, and point ``fetch()`` at it::
 
-    pixi r overpass-replay                     # serves .overpass-store on port 8765
+    pixi r -e test315 overpass-replay  # serves .overpass-store on port 8765
     TINY_OSM_SERVERS=http://127.0.0.1:8765/api/interpreter python my_script.py
 
-``pixi r overpass-record`` does the same, but sends a query it has no answer for to
+``pixi r -e test315 overpass-record`` does the same, but sends a query it has no answer for to
 overpass-api.de, then VK Maps, one at a time with the tiny-osm User-Agent, and stores
 the answer. An upstream 429 stops recording for the rest of the run.
 
-``pixi r record-fixtures`` re-records the answers the offline end-to-end test replays
+``pixi r -e test315 record-fixtures`` re-records the answers the offline end-to-end test replays
 (``tests/data/overpass``), for after a change to the query text.
 """
 
