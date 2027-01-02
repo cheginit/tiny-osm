@@ -34,7 +34,7 @@ same day.
 ```bash
 pixi update --json >| "$SCRATCH/pixi-update.json"
 pixi r pcupdate >| "$SCRATCH/pcupdate.log" 2>&1
-python3 .agents/skills/update-package/summarize.py "$SCRATCH/pixi-update.json"
+pixi r -e dev python .agents/skills/update-package/summarize.py "$SCRATCH/pixi-update.json"
 ```
 
 The script prints one Markdown row per change (package, before, after, environments) and
@@ -123,22 +123,25 @@ Check each with `git show --stat HEAD` before making the next.
 
 ## 6. Pull request and merge
 
-Push the branch and open the PR from `.github/pull_request_template.md`: the runtime
-changes, the hook revisions, the action versions, the full table in a collapsed
-`<details>` block, and the gate results, network tests and audit included. With no issue
-to close, say so on the body's first line in place of `Closes #`.
+Push the branch and open the PR from `.github/pull_request_template.md`, with the
+`no changelog` label: the runtime changes, the hook revisions, the action versions, the
+full table in a collapsed `<details>` block, and the gate results, network tests and
+audit included. With no issue to close, say so on the body's first line in place of
+`Closes #`.
 
 Wait for CI without a polling loop where your agent's environment forbids one; in a
 plain terminal, `gh pr checks <n> --watch --fail-fast` blocks until the checks finish.
 The ruleset on `main` requires the Linux and Windows `Test (<environment>, <runner>)`
 and `Install dev (<runner>)` jobs, `typecheck`, `lint`, and `build`.
 `Test (test315, macos-latest)` runs but is not required, since macOS arm64 runners are
-often unavailable; read its result before merging. A red check is fixed on the branch
-and pushed, back through steps 3 to 5.
+often unavailable; read its result before merging. When GitHub cancels it because no
+runner was free, as its annotation says, the PR stays UNSTABLE: tell the maintainer, and
+merge without it only on their yes. A red check is fixed on the branch and pushed, back
+through steps 3 to 5.
 
-Merge only when every required check passes and the PR reads CLEAN, with a rebase merge:
-`gh pr merge <n> --rebase`. Record the branch tip first (`TIP=$(git rev-parse "$B")`),
-then:
+Merge only when every required check passes and the PR reads CLEAN, or the maintainer
+agreed to go without the macOS job, with a rebase merge: `gh pr merge <n> --rebase`.
+Record the branch tip first (`TIP=$(git rev-parse "$B")`), then:
 
 ```bash
 git fetch -q origin
@@ -155,4 +158,5 @@ Answer in writing: the branch holds only the update and its fixes; every action 
 printed `current` on the final tree or has a stated reason; every gate step passed on
 the final tree, the docs build and the audit included; the network tests ran if a
 runtime dependency moved; no finding was silenced; the runtime changes are named in the
-PR; every required check passed and the PR is CLEAN.
+PR; every required check passed, and the PR is CLEAN or the maintainer agreed to go
+without the macOS job.
